@@ -14,7 +14,7 @@ names are kept consistent with the SAS macros so the same person can maintain bo
 ## Installation
 
 ```r
-install.packages("rdesp")
+remotes::install_github("xjin-nuv/rdesp")
 library(rdesp)
 ```
 
