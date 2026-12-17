@@ -64,9 +64,9 @@ popno <- function(InDs, Where = NULL, PopVar, PopVarFmt = NULL,
   if (Debug %in% c("Y", "y")) {
     desp_note("popno: ", nrow(data), " of ", n0, " record(s) kept by Where.")
   }
-  if (!nrow(data)) {
-    desp_stop("ERROR: Where selects 0 observation(s) from InDs.")
-  }
+  # A Where matching no record is not an error: ratio() below still returns
+  # every formatted level (plus the Total row when IncTotal = "Y") with a
+  # count of 0, so pop1..popN are all 0 for an empty population.
 
   # ---- 2. frequency table (SAS: %ratio(... RowStyle=nobs)) ---------------
   # VarFmts is built as PopVar:PopVarFmt for every PopVar.

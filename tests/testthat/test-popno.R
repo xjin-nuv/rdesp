@@ -74,8 +74,26 @@ test_that("popno() validates its arguments", {
   expect_error(popno(adsl, PopVar = "TRT01PN SEXN",
                      PopVarFmt = "TRTN|SEX|YN", Assign = "N"),
                "one format per PopVar")
-  expect_error(popno(adsl, Where = "SAFFL == 'Z'", PopVar = "TRT01PN",
-                     PopVarFmt = "TRTN"), "selects 0 observation")
   expect_error(popno(adsl, PopVar = "TRT01PN", PopVarFmt = "TRTN",
                      Assign = "X"), "must be Y or N")
+})
+
+test_that("a Where matching no record returns zero counts instead of failing", {
+  use_desp_fixture()
+  adsl <- desp_test_adsl()
+
+  p <- popno(adsl, Where = "SAFFL == 'Z'", PopVar = "TRT01PN",
+             PopVarFmt = "TRTN", Assign = "N")
+  expect_equal(as.numeric(p), c(0, 0, 0, 0))
+  expect_equal(names(p), c("pop1", "pop2", "pop3", "pop4"))
+  expect_s3_class(attr(p, "freq"), "data.frame")
+  expect_equal(attr(p, "freq")$LSTVAR_DECODE,
+               c("TRT 1", "TRT 2", "Placebo", "Total"))
+  expect_equal(attr(p, "freq")$COL1, c("0", "0", "0", "0"))
+
+  p2 <- popno(adsl, Where = adsl$SAFFL == "Z", PopVar = "TRT01PN",
+              PopVarFmt = "TRTN", IncTotal = "N", Assign = "Y")
+  expect_equal(as.numeric(p2), c(0, 0, 0))
+  expect_equal(pop1, 0)
+  expect_equal(pop3, 0)
 })
