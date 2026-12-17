@@ -124,7 +124,7 @@ desp_means_stats <- function(data, num_vars, li_of_var, col_slots, col_rec,
                              rk, R, L, C) {
   n <- nrow(data)
   parts <- lapply(seq_along(num_vars), function(j) {
-    data.frame(i = seq_len(n), li = li_of_var[j],
+    data.frame(i = seq_len(n), li = rep(li_of_var[j], n),
                value = as.numeric(data[[num_vars[j]]]), stringsAsFactors = FALSE)
   })
   long <- do.call(rbind, parts)

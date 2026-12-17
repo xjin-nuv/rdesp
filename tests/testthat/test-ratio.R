@@ -192,3 +192,29 @@ test_that("ratio() validates its arguments like the SAS macro", {
   expect_error(ratio("not_a_dataset", VarLists = "SEXN", RowStyle = "nobs"),
                "not exists")
 })
+
+test_that("a subset with no records (e.g. a category not present) still returns the layout", {
+  use_desp_fixture()
+  adsl <- desp_test_adsl()
+  # e.g. filtering to a category value no subject belongs to -> 0 rows
+  empty <- adsl[adsl$TRT01PN == 99, , drop = FALSE]
+  expect_equal(nrow(empty), 0L)
+
+  r <- ratio(empty, VarLists = "AGEGRP1N", ColVars = "TRT01PN",
+             VarFmts = desp_test_varfmts(),
+             IncMissCol = "Y", IncTotalCol = "Y",
+             IncMissRow = "Y", IncTotalRow = "Y", RowStyle = "pct")
+
+  expect_equal(r$LSTVAR_DECODE, c("<=60", ">60", "Missing", "Total"))
+  expect_equal(ncol(r), 6L + 5L)
+  expect_true(all(as.matrix(r[, paste0("COL", 1:5)]) == "0"))
+  expect_equal(attr(r, "column.info")$DECODE,
+               c("TRT 1", "TRT 2", "Placebo", "Missing", "Total"))
+  expect_equal(attr(r, "column.info")$N, rep(0, 5))
+
+  # without ColVars the single Total column is produced as well
+  r2 <- ratio(empty, VarLists = "AGEGRP1N", VarFmts = desp_test_varfmts(),
+              RowStyle = "pct")
+  expect_equal(r2$LSTVAR_DECODE, c("<=60", ">60"))
+  expect_equal(r2$COL1, c("0", "0"))
+})

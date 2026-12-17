@@ -158,3 +158,27 @@ test_that("means() validates its arguments", {
                "must be Y or N")
   expect_error(means(adsl, VarLists = "NOPE", RowStyle = "uni"), "not exist")
 })
+
+test_that("means() handles an input with no records", {
+  use_desp_fixture()
+  adsl <- desp_test_adsl()
+  empty <- adsl[0, , drop = FALSE]
+
+  r <- means(empty, VarLists = "AGE", ColVars = "TRT01PN",
+             VarFmts = desp_test_varfmts(), IncTotalCol = "Y",
+             RowStyle = "uni1", DecimVars = "AGE")
+
+  expect_equal(names(r), c("LSTVAR_ORD", "LSTVAR_LABEL", "GROUP_ORD",
+                           "ROW", "ROWLABEL", "COL1", "COL2", "COL3", "COL4"))
+  expect_equal(r$ROWLABEL[1], "n")
+  expect_equal(r$COL1[1], "0")
+  expect_true(all(r$COL1[-1] == "-"))
+  expect_true(all(as.matrix(r[, paste0("COL", 1:4)][-1, ]) == "-"))
+  expect_equal(attr(r, "column.info")$N, rep(0, 4))
+
+  # RowVars blocks are also built when there is no record
+  r2 <- means(empty, VarLists = "AGE", RowVars = "SAFFL",
+              VarFmts = desp_test_varfmts(), RowStyle = "uni")
+  expect_equal(unique(r2$SAFFL_DECODE), c("Yes", "No"))
+  expect_true(all(r2$COL1[c(1, 6)] == "0 (0)"))
+})

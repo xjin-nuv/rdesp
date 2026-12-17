@@ -79,8 +79,9 @@ desp_slot_table <- function(role, miss = FALSE, total = FALSE, labels = NULL) {
   }
   parts <- lapply(seq_along(role$vars), function(j) {
     s <- desp_slots(role$tab[[j]], role$base[j], miss = miss, total = total)
-    s$VAR <- role$vars[j]
-    s$LABEL <- if (is.null(labels)) role$vars[j] else labels[j]
+    # rep() keeps the frame valid when the level table has no rows
+    s$VAR <- rep(role$vars[j], nrow(s))
+    s$LABEL <- rep(if (is.null(labels)) role$vars[j] else labels[j], nrow(s))
     s
   })
   out <- do.call(rbind, parts)
@@ -249,7 +250,7 @@ desp_lst_records <- function(data, role, miss, total) {
     ord <- role$base[j] + o
     if (miss) ord[is.na(o)] <- role$base[j] + 888
     out <- data.frame(i = seq_len(n), ord = ord)
-    if (total) out <- rbind(out, data.frame(i = seq_len(n), ord = role$base[j] + 999))
+    if (total) out <- rbind(out, data.frame(i = seq_len(n), ord = rep(role$base[j] + 999, n)))
     out
   })
   out <- do.call(rbind, parts)
@@ -262,19 +263,19 @@ desp_col_records <- function(data, role, miss, total) {
   n <- nrow(data)
   if (!length(role$vars)) {
     # no ColVars: every record belongs to the single ORD 1 (Total) column
-    return(data.frame(i = seq_len(n), ord = 1))
+    return(data.frame(i = seq_len(n), ord = rep(1, n)))
   }
   parts <- lapply(seq_along(role$vars), function(j) {
     o <- desp_ord_of(data[[role$vars[j]]], role$tab[[j]])
     ord <- role$base[j] + o
     if (miss) ord[is.na(o)] <- role$base[j] + 888
     out <- data.frame(i = seq_len(n), ord = ord)
-    if (total) out <- rbind(out, data.frame(i = seq_len(n), ord = role$base[j] + 999))
+    if (total) out <- rbind(out, data.frame(i = seq_len(n), ord = rep(role$base[j] + 999, n)))
     out
   })
   out <- do.call(rbind, parts)
   if (length(role$vars) > 1L) {
-    out <- rbind(out, data.frame(i = seq_len(n), ord = 299999))
+    out <- rbind(out, data.frame(i = seq_len(n), ord = rep(299999, n)))
   }
   out[!is.na(out$ord), , drop = FALSE]
 }

@@ -151,14 +151,15 @@ desp_build_output <- function(n_arr, pct_arr, e_arr, style, R, L, C,
     }
 
     # ---- 2. block skeleton: row block, level and style row ---------------
+    # rep() keeps the frame valid when there are no rows (0-row input).
     block <- data.frame(
       .rk = row_idx,
       .li = li_idx,
       LSTVAR_ORD = lst_slots$ORD[li_idx],
       LSTVAR_LABEL = lst_slots$LABEL[li_idx],
       LSTVAR_DECODE = lst_slots$DECODE[li_idx],
-      ROW = s,
-      ROWLABEL = trimws(style[[s]]$text),
+      ROW = rep(s, nrows),
+      ROWLABEL = rep(trimws(style[[s]]$text), nrows),
       stringsAsFactors = FALSE
     )
     colnames(cells) <- paste0("COL", seq_len(C))

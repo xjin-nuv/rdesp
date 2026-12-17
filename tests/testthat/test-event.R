@@ -182,3 +182,26 @@ test_that("event() validates its arguments", {
   expect_error(event(adae, VarLists = "SOC PT", RowStyle = "nostyle"),
                "not exists in StatStyle")
 })
+
+test_that("event() handles an input with no records", {
+  use_desp_fixture()
+  adae <- desp_test_adae()
+  empty <- adae[0, , drop = FALSE]
+
+  r <- event(empty, VarLists = "SOC PT", ColVars = "TRT01PN",
+             VarFmts = desp_test_evfmts(), RowStyle = "event")
+  expect_equal(nrow(r), 0L)
+  expect_equal(names(r), c("LEVEL", "LABEL", "ROW", "ROWLABEL",
+                           "COL1", "COL2", "COL3", "COL4"))
+  expect_equal(attr(r, "column.info")$DECODE,
+               c("TRT 1", "TRT 2", "Placebo", "Total"))
+  expect_equal(attr(r, "column.info")$N, rep(0, 4))
+
+  # also with RowVars and sort keys / RankVar active
+  r2 <- event(empty, VarLists = "SOC PT", RowVars = "TRT01PN",
+              VarFmts = desp_test_evfmts(), SortLists = "SOC PT | freqo",
+              RankVar = "AESEV", RowStyle = "event2")
+  expect_equal(nrow(r2), 0L)
+  expect_equal(names(r2), c("TRT01PN_ORD", "TRT01PN_DECODE", "LEVEL", "LABEL",
+                            "ROW", "ROWLABEL", "COL1"))
+})

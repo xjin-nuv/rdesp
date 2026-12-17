@@ -120,6 +120,8 @@ desp_event_dedup <- function(base, data, subj, ev_ord, srt_ord, C,
 # (events), the row level / label, and the ORD vectors of its rows.
 desp_event_levels <- function(base, subj, C, K, any_row, ev_ord, srt_ord,
                               ev_dec, ev_val, uncode_str, AnyRowTxt, indent) {
+  # no records survive: no level rows can be observed
+  if (!nrow(base)) return(list())
   levels_res <- vector("list", K + 1L)
   from <- if (any_row) 0L else 1L
   for (k in from:K) {
@@ -160,7 +162,20 @@ desp_event_levels <- function(base, subj, C, K, any_row, ev_ord, srt_ord,
 }
 
 # Stack the per-level results into the flat row table plus N / E matrices.
-desp_event_rows <- function(levels_res, K) {
+desp_event_rows <- function(levels_res, K, C) {
+  if (!length(levels_res)) {
+    # empty input: a 0-row table with the same columns as below
+    rows <- data.frame(rk = integer(0), level = integer(0),
+                       label = character(0), uncode = logical(0),
+                       stringsAsFactors = FALSE)
+    for (j in seq_len(K)) {
+      rows[[paste0("o", j)]] <- numeric(0)
+      rows[[paste0("s", j)]] <- numeric(0)
+    }
+    return(list(rows = rows,
+                Nmat = matrix(numeric(0), nrow = C, ncol = 0L),
+                Emat = matrix(numeric(0), nrow = C, ncol = 0L)))
+  }
   rows <- do.call(rbind, lapply(levels_res, function(r) {
     data.frame(rk = r$rk, level = r$level, label = r$label, uncode = r$uncode,
                stringsAsFactors = FALSE)
@@ -384,7 +399,7 @@ event <- function(InDs, OutDs = NULL, VarLists, SortLists = NULL,
   # ---- 7. aggregate every hierarchy level --------------------------------
   levels_res <- desp_event_levels(base, subj, C, K, any_row, ev_ord, srt_ord,
                                   ev_dec, ev_val, uncode_str, AnyRowTxt, indent)
-  lr <- desp_event_rows(levels_res, K)
+  lr <- desp_event_rows(levels_res, K, C)
   rows <- lr$rows
   Nmat <- lr$Nmat
   Emat <- lr$Emat
@@ -427,8 +442,9 @@ event <- function(InDs, OutDs = NULL, VarLists, SortLists = NULL,
       x[zero] <- "0"
       cells[, ci] <- x
     }
-    block <- data.frame(.row = seq_len(nr), ROW = s,
-                        ROWLABEL = trimws(style[[s]]$text), stringsAsFactors = FALSE)
+    block <- data.frame(.row = seq_len(nr), ROW = rep(s, nr),
+                        ROWLABEL = rep(trimws(style[[s]]$text), nr),
+                        stringsAsFactors = FALSE)
     colnames(cells) <- paste0("COL", seq_len(C))
     blocks[[s]] <- cbind(block, as.data.frame(cells, stringsAsFactors = FALSE))
   }
