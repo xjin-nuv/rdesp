@@ -113,6 +113,9 @@ event(adae,
       RowStyle  = "event")               # two rows: n (%) / event
 ```
 
+- `VarLists` variables do not need to be mapped in `VarFmts`: unmapped hierarchy variables use
+  their data values directly as levels and labels, while a mapping (when given) supplies the
+  decode text and order. `ColVars` / `RowVars` are still required in `VarFmts`.
 - `NodupVars` determines how "subject count" counts unique values (defaults to `USUBJID`).
 - `SortLists` supports the keywords `FREQ` / `FREQO` / `FREQ1..9` / `EVENT..`, where `O` denotes the total column.
 - `IndentSpace`, `UncodePosition` (whether the "Not coded" row goes first or last), and

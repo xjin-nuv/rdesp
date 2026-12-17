@@ -61,8 +61,12 @@ total column is produced.}
 
 \item{RowVars}{Variables used to stratify the analysis into blocks.}
 
-\item{VarFmts}{Format mapping for \code{VarLists}, \code{ColVars} and
-\code{RowVars}.}
+\item{VarFmts}{Format mapping for \code{ColVars} and \code{RowVars}.
+\code{VarLists} variables do not have to be mapped here (the SAS
+\code{\%event} macro does not pass \code{VarLists} to
+\code{\%varfmtmap()}): when a hierarchy variable has no mapping in
+\code{VarFmts}, its data values are used directly as levels and labels.
+When mapped, the format supplies the decode text and order.}
 
 \item{IncTotalCol}{\code{"Y"}/\code{"N"}. Add a \code{Total} column.}
 

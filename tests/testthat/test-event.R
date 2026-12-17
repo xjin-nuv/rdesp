@@ -167,6 +167,47 @@ test_that("an uncoded value at the top level follows UncodePosition as well", {
   expect_equal(r$LEVEL[1], 1)
 })
 
+test_that("VarLists variables do not need to be mapped in VarFmts", {
+  use_desp_fixture()
+  # only the column variable is mapped; SOC / PT keep their raw values as
+  # levels and labels (cf. SAS %event, which does not pass VarLists to
+  # %varfmtmap)
+  adae <- desp_test_adae()
+  adsl <- desp_test_adsl()
+  r <- event(adae, VarLists = "SOC PT", ColVars = "TRT01PN",
+             VarFmts = "TRT01PN:TRTN", DenDs = adsl, DenColVars = "TRT01PN",
+             RowStyle = "event2", IncAnyRow = "N")
+  expect_equal(r$LEVEL, c(1L, 2L, 1L, 2L))
+  expect_equal(r$LABEL, c("1", "    1", "2", "    2"))
+  expect_equal(r$COL1, c("2 ( 50.0)", "2 ( 50.0)", "2 ( 50.0)", "2 ( 50.0)"))
+
+  # no VarFmts at all, and SortLists variables without a format
+  ad <- data.frame(
+    USUBJID = c("S1", "S1", "S2", "S3", "S4", "S5"),
+    SOC = c("B", "B", "A", "A", "B", "B"),
+    PT = c("b1", "b1", "a1", "a1", "b1", "b1"),
+    TRT01PN = c(1, 1, 1, 1, 4, 4),
+    stringsAsFactors = FALSE
+  )
+  # without a frequency key the data-derived order (A before B) is kept
+  r2 <- event(ad, VarLists = "SOC PT", RowStyle = "event2", IncAnyRow = "N",
+              IncTotalCol = "N")
+  expect_equal(r2$LABEL, c("A", "    a1", "B", "    b1"))
+  # no DenDs: the 6 records of InDs form the denominator
+  expect_equal(r2$COL1, c("2 ( 33.3)", "2 ( 33.3)", "3 ( 50.0)", "3 ( 50.0)"))
+
+  # FREQO sorts by the total column count (B before A)
+  r3 <- event(ad, VarLists = "SOC PT", SortLists = "SOC PT | freqo",
+              RowStyle = "event2", IncAnyRow = "N", IncTotalCol = "N")
+  expect_equal(r3$LABEL, c("B", "    b1", "A", "    a1"))
+  expect_equal(r3$COL1, c("3 ( 50.0)", "3 ( 50.0)", "2 ( 33.3)", "2 ( 33.3)"))
+
+  # ColVars / RowVars still have to be mapped in VarFmts
+  expect_error(event(adae, VarLists = "SOC PT", ColVars = "TRT01PN",
+                     VarFmts = "SOC:SOCF", RowStyle = "event2"),
+               "TRT01PN not exist in VarFmts mapping")
+})
+
 test_that("event() validates its arguments", {
   use_desp_fixture()
   adae <- desp_test_adae()

@@ -52,7 +52,7 @@ desp_event_hierarchy <- function(data, hier, tabs, uncode_str) {
     val[is.na(val)] <- uncode_str
     o <- match(val, tab$VALUE)
     dec <- tab$DECODE[o]
-    o[is.na(o)] <- max(tab$ORD) + 1000
+    o[is.na(o)] <- desp_uncode_ord(tab)
     dec[is.na(dec)] <- val[is.na(dec)]
     ev_val[[j]] <- val
     ev_ord[[j]] <- o
@@ -62,17 +62,22 @@ desp_event_hierarchy <- function(data, hier, tabs, uncode_str) {
 }
 
 # ORD codes of the SortLists variables.  When they are the same variables as
-# the hierarchy, the hierarchy codes already serve as sort codes.
-desp_event_sort_ords <- function(data, sort_vars, hier, ev_ord, VarFmts) {
+# the hierarchy, the hierarchy codes already serve as sort codes.  Variables
+# without a format in VarFmts use levels derived from the data (no warning).
+desp_event_sort_ords <- function(data, sort_vars, hier, ev_ord, fmts) {
   if (identical(sort_vars, hier)) return(ev_ord)
-  fmts <- desp_parse_varfmts(VarFmts)
   K <- length(sort_vars)
   srt_ord <- vector("list", K)
   for (j in seq_len(K)) {
-    tab <- desp_level_tab(data, sort_vars[j], fmts[[toupper(sort_vars[j])]])
+    fmt <- desp_var_fmt(fmts, sort_vars[j])
+    tab <- if (is.null(fmt)) {
+      desp_level_tab(data, sort_vars[j], NULL, warn = FALSE)
+    } else {
+      desp_level_tab(data, sort_vars[j], fmt)
+    }
     val <- desp_as_key(data[[sort_vars[j]]])
     o <- match(val, tab$VALUE)
-    o[is.na(o)] <- max(tab$ORD) + 1000
+    o[is.na(o)] <- desp_uncode_ord(tab)
     srt_ord[[j]] <- o
   }
   srt_ord
@@ -260,6 +265,11 @@ desp_event_order <- function(rows, Nmat, Emat, keys, col_slots, C, K, uncode_pos
 #' system organ class and preferred term).
 #'
 #' @inheritParams ratio
+#' @param VarFmts Format mapping for `ColVars` and `RowVars`. `VarLists`
+#'   variables do not have to be mapped here (the SAS `%event` macro does not
+#'   pass `VarLists` to `%varfmtmap()`): when a hierarchy variable has no
+#'   mapping in `VarFmts`, its data values are used directly as levels and
+#'   labels. When mapped, the format supplies the decode text and order.
 #' @param VarLists Hierarchy of character variables, e.g. `"SOC PT"`. The last
 #'   level is used as the displayed row label (indented with `IndentSpace`).
 #' @param SortLists Variables giving the sort order of each `VarLists`
@@ -339,7 +349,10 @@ event <- function(InDs, OutDs = NULL, VarLists, SortLists = NULL,
                 miss_row = FALSE, tot_row = FALSE)
 
   # ---- 2. roles, row blocks and column slots ----------------------------
-  roles <- desp_roles(data, RowVars, ColVars, VarLists, VarFmts, NULL, NULL)
+  # VarLists are raw hierarchy variables and do not have to be listed in
+  # VarFmts (only RowVars / ColVars do, cf. the SAS %event macro).
+  roles <- desp_roles(data, RowVars, ColVars, VarLists, VarFmts, NULL, NULL,
+                      lst_formats = FALSE)
   hier <- roles$lst$vars
   bad <- hier[!vapply(data[hier], function(z) is.character(z) || is.factor(z), logical(1))]
   if (length(bad)) {
@@ -358,14 +371,23 @@ event <- function(InDs, OutDs = NULL, VarLists, SortLists = NULL,
   rk <- rb$rk
 
   # ---- 3. hierarchy codes and sort codes ---------------------------------
-  hc <- desp_event_hierarchy(data, hier, roles$lst$tab, uncode_str)
+  # When a VarLists variable has a format mapped in VarFmts, that format
+  # supplies the display text and ordering; otherwise its levels are derived
+  # from the data values themselves (SAS uses the raw values).
+  fmts <- desp_parse_varfmts(VarFmts)
+  hier_tabs <- lapply(hier, function(v) {
+    fmt <- desp_var_fmt(fmts, v)
+    if (is.null(fmt)) desp_level_tab(data, v, NULL, warn = FALSE)
+    else desp_level_tab(data, v, fmt)
+  })
+  hc <- desp_event_hierarchy(data, hier, hier_tabs, uncode_str)
   ev_ord <- hc$ord
   ev_dec <- hc$dec
   ev_val <- hc$val
 
   parsed <- desp_sort_lists(SortLists, hier)
   sort_vars <- desp_resolve_vars(data, parsed$vars, "SortLists")
-  srt_ord <- desp_event_sort_ords(data, sort_vars, hier, ev_ord, VarFmts)
+  srt_ord <- desp_event_sort_ords(data, sort_vars, hier, ev_ord, fmts)
 
   # ---- 4. column slots ----------------------------------------------------
   col_slots <- desp_total_slot(desp_slot_table(roles$col, FALSE, tot_col))

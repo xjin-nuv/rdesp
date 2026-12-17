@@ -19,7 +19,7 @@
 
 # Level table (VALUE / DECODE / ORD) for one variable.  When the format is not
 # present in the StatFormat registry the levels are derived from the data.
-desp_level_tab <- function(data, var, fmt) {
+desp_level_tab <- function(data, var, fmt, warn = TRUE) {
   tab <- desp_format_table(fmt)
   vals <- desp_as_key(data[[var]])
   # NA and blank values are ordinary SAS missing values, not unmapped codes:
@@ -27,8 +27,10 @@ desp_level_tab <- function(data, var, fmt) {
   present <- unique(vals[!is.na(vals) & nzchar(trimws(vals))])
   if (is.null(tab)) {
     u <- sort(present)
-    desp_warn("Format `", fmt, "` (variable ", var,
-              ") not found in the format catalog; levels derived from the data.")
+    if (warn) {
+      desp_warn("Format `", fmt, "` (variable ", var,
+                ") not found in the format catalog; levels derived from the data.")
+    }
     return(data.frame(VALUE = u, DECODE = u, ORD = as.numeric(seq_along(u)),
                       stringsAsFactors = FALSE))
   }
@@ -53,6 +55,20 @@ desp_level_tab <- function(data, var, fmt) {
 # ORD of every data value; values not mapped to a level give NA.
 desp_ord_of <- function(x, tab) {
   tab$ORD[match(desp_as_key(x), tab$VALUE)]
+}
+
+# Format name mapped to a variable in VarFmts, or NULL when the variable has
+# no mapping there.
+desp_var_fmt <- function(fmts, var) {
+  hit <- fmts[toupper(var)]
+  if (!length(hit) || is.na(hit)) return(NULL)
+  unname(hit)
+}
+
+# ORD given to values that are not mapped to any level (uncoded / extra):
+# one past the highest level ORD.  Works for an empty level table as well.
+desp_uncode_ord <- function(tab) {
+  (if (length(tab$ORD)) max(tab$ORD) else 0) + 1000
 }
 
 # ---- slot tables ----------------------------------------------------------
