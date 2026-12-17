@@ -218,3 +218,24 @@ test_that("a subset with no records (e.g. a category not present) still returns 
   expect_equal(r2$LSTVAR_DECODE, c("<=60", ">60"))
   expect_equal(r2$COL1, c("0", "0"))
 })
+
+test_that("NA and blank values do not trigger not-mapped warnings", {
+  use_desp_fixture()
+  adsl <- desp_test_adsl()
+  adsl$SEXN <- as.character(adsl$SEXN)
+  adsl$SEXN[1] <- NA_character_
+  adsl$SEXN[2] <- ""
+  adsl$SEXN[3] <- "   "
+
+  expect_silent(
+    r <- ratio(adsl, VarLists = "SEXN", VarFmts = "SEXN:SEX",
+               IncMissRow = "Y", RowStyle = "nobs")
+  )
+  expect_equal(r$LSTVAR_DECODE, c("Male", "Female", "Missing"))
+  expect_equal(r$COL1, c("2", "3", "3"))
+  expect_warning(
+    ratio(transform(adsl, SEXN = replace(SEXN, 4, "9")),
+          VarLists = "SEXN", VarFmts = "SEXN:SEX", RowStyle = "nobs"),
+    "not mapped"
+  )
+})

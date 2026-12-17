@@ -22,14 +22,17 @@
 desp_level_tab <- function(data, var, fmt) {
   tab <- desp_format_table(fmt)
   vals <- desp_as_key(data[[var]])
+  # NA and blank values are ordinary SAS missing values, not unmapped codes:
+  # they never warn and never become data-derived levels.
+  present <- unique(vals[!is.na(vals) & nzchar(trimws(vals))])
   if (is.null(tab)) {
-    u <- sort(unique(vals[!is.na(vals)]))
+    u <- sort(present)
     desp_warn("Format `", fmt, "` (variable ", var,
               ") not found in the format catalog; levels derived from the data.")
     return(data.frame(VALUE = u, DECODE = u, ORD = as.numeric(seq_along(u)),
                       stringsAsFactors = FALSE))
   }
-  unmapped <- setdiff(unique(vals[!is.na(vals)]), tab$VALUE)
+  unmapped <- setdiff(present, tab$VALUE)
   if (length(unmapped)) {
     if (isTRUE(desp_opt("lenient_levels"))) {
       # keep unmapped values as extra levels after the defined ones
