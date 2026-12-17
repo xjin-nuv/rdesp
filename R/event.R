@@ -1,0 +1,462 @@
+# event() -----------------------------------------------------------------
+# Event occurrence tables; R equivalent of the SAS %event macro.
+#
+# Pipeline:
+#   1. arguments and validation        hierarchy is character/factor, K levels
+#   2. roles and row blocks            RowVars blocks, ColVars column groups
+#   3. hierarchy codes                 ORD + decode per record and level,
+#                                      unknown/missing values become "Not coded"
+#   4. sort codes                      SortLists variables (default: hierarchy)
+#   5. RankVar de-duplication          keep one record per subject, path, column
+#   6. aggregation                     count subjects (N) and events (E) at the
+#                                      overall row (k = 0) and every level k
+#   7. sorting                         hierarchy order, uncoded row position,
+#                                      FREQ/EVENT count keys, SortLists keys
+#   8. percentages and output          percentage of the denominator subjects
+
+# Parse SortLists: "SOC PT | freqo" or "SOC PT | event1".
+# Returns the sort variables and the upper-cased frequency keys.
+desp_sort_lists <- function(SortLists, VarLists) {
+  if (is.null(SortLists) || !length(SortLists) ||
+      !nzchar(paste(SortLists, collapse = ""))) {
+    return(list(vars = VarLists, keys = character(0)))
+  }
+  parts <- strsplit(paste(SortLists, collapse = "|"), "|", fixed = TRUE)[[1L]]
+  vars <- desp_split_ws(parts[1L])
+  keys <- if (length(parts) > 1L) desp_split_ws(parts[2L]) else character(0)
+  # FREQ*/EVENT* keywords may also be written among the variables
+  is_key <- grepl("^(FREQ[0-9]|FREQO|EVENT[0-9]|EVENTO)$", toupper(vars))
+  if (any(is_key)) {
+    keys <- c(keys, vars[is_key])
+    vars <- vars[!is_key]
+  }
+  if (!length(vars)) vars <- VarLists
+  if (length(vars) != length(VarLists)) {
+    desp_stop("ERROR: number of variables in SortLists should match VarLists.")
+  }
+  list(vars = vars, keys = toupper(keys))
+}
+
+# Numeric ORD and display decode of every record at every hierarchy level.
+# Unknown values get ORD = max(ORD) + 1000 and keep their own text; missing
+# values are first replaced by the uncoded string ("Not coded"), so they are
+# reported on an "uncoded" row that can be placed TOP or BOTTOM.
+desp_event_hierarchy <- function(data, hier, tabs, uncode_str) {
+  K <- length(hier)
+  ev_ord <- vector("list", K)
+  ev_dec <- vector("list", K)
+  ev_val <- vector("list", K)
+  for (j in seq_len(K)) {
+    tab <- tabs[[j]]
+    val <- desp_as_key(data[[hier[j]]])
+    val[is.na(val)] <- uncode_str
+    o <- match(val, tab$VALUE)
+    dec <- tab$DECODE[o]
+    o[is.na(o)] <- max(tab$ORD) + 1000
+    dec[is.na(dec)] <- val[is.na(dec)]
+    ev_val[[j]] <- val
+    ev_ord[[j]] <- o
+    ev_dec[[j]] <- dec
+  }
+  list(ord = ev_ord, dec = ev_dec, val = ev_val)
+}
+
+# ORD codes of the SortLists variables.  When they are the same variables as
+# the hierarchy, the hierarchy codes already serve as sort codes.
+desp_event_sort_ords <- function(data, sort_vars, hier, ev_ord, VarFmts) {
+  if (identical(sort_vars, hier)) return(ev_ord)
+  fmts <- desp_parse_varfmts(VarFmts)
+  K <- length(sort_vars)
+  srt_ord <- vector("list", K)
+  for (j in seq_len(K)) {
+    tab <- desp_level_tab(data, sort_vars[j], fmts[[toupper(sort_vars[j])]])
+    val <- desp_as_key(data[[sort_vars[j]]])
+    o <- match(val, tab$VALUE)
+    o[is.na(o)] <- max(tab$ORD) + 1000
+    srt_ord[[j]] <- o
+  }
+  srt_ord
+}
+
+# RankVar de-duplication: per (row block, column, subject, hierarchy path,
+# sort path) one record survives, the one with the highest (DESCENDING) or
+# lowest (ASCENDING) RankVar value.  Records whose RankVar value is listed in
+# ExcludeRankVarValues (or NA when ExcludeRankVarValues is NULL) are never
+# removed.
+desp_event_dedup <- function(base, data, subj, ev_ord, srt_ord, C,
+                             RankVar, rank_order, ExcludeRankVarValues, Debug) {
+  if (is.null(RankVar) || !length(RankVar) || !nzchar(as.character(RankVar))) {
+    return(base)
+  }
+  rv_name <- desp_resolve_vars(data, RankVar, "RankVar")[1L]
+  rv <- data[[rv_name]]
+  rv_key <- desp_as_key(rv)
+  excl <- ExcludeRankVarValues
+  is_excl <- if (is.null(excl)) is.na(rv) else !is.na(rv_key) & rv_key %in% as.character(excl)
+  # non-numeric RankVar: order by first appearance of the value
+  rank_val <- if (is.numeric(rv)) rv else as.numeric(factor(rv_key, levels = unique(rv_key)))
+  rank_val[is.na(rank_val)] <- -Inf
+
+  # duplicates are identified within one subject and one hierarchy/sort path
+  dedup_key <- do.call(paste, c(list(base$rk, base$ci, subj[base$i]),
+                                ev_ord_at(ev_ord, base$i),
+                                srt_ord_at(srt_ord, base$i), sep = "\r"))
+  ord <- order(dedup_key, if (rank_order == "DESCENDING") -rank_val[base$i] else rank_val[base$i])
+  keep <- rep(TRUE, nrow(base))
+  keep[ord] <- !duplicated(dedup_key[ord])
+  keep[is_excl[base$i]] <- TRUE
+  if (desp_yn(Debug, "Debug")) {
+    desp_note("[rdesp] dedup: rows=", nrow(base), " keys=", length(unique(dedup_key)),
+              " kept=", sum(keep), " cols=", C,
+              " subj=", paste(utils::head(unique(subj[base$i]), 8), collapse = ","))
+  }
+  base[keep, , drop = FALSE]
+}
+
+# Aggregate counts for every hierarchy level k = 0..K.
+#   k = 0 : overall "at least one event" row (only when any_row is TRUE)
+#   k > 0 : rows of level k, grouped by rk, hierarchy path 1..k and sort path
+# Each result element holds the C x n_rows matrices N (subjects) and E
+# (events), the row level / label, and the ORD vectors of its rows.
+desp_event_levels <- function(base, subj, C, K, any_row, ev_ord, srt_ord,
+                              ev_dec, ev_val, uncode_str, AnyRowTxt, indent) {
+  levels_res <- vector("list", K + 1L)
+  from <- if (any_row) 0L else 1L
+  for (k in from:K) {
+    # grouping key: row block + hierarchy codes 1..k + sort codes 1..k
+    parts <- list(base$rk)
+    if (k > 0L) for (j in seq_len(k)) parts <- c(parts, list(ev_ord[[j]][base$i]))
+    if (k > 0L) for (j in seq_len(k)) parts <- c(parts, list(srt_ord[[j]][base$i]))
+    key0 <- do.call(paste, c(parts, sep = "\r"))
+    ukey <- unique(key0)
+    gi <- match(key0, ukey)
+    nb <- length(ukey) * C
+
+    # E: all records; N: first record per (group, column, subject)
+    e_arr <- array(tabulate((gi - 1L) * C + base$ci, nbins = nb), dim = c(C, length(ukey)))
+    d2 <- !duplicated(cbind(gi, base$ci, subj[base$i]))
+    n_arr <- array(tabulate((gi[d2] - 1L) * C + base$ci[d2], nbins = nb),
+                   dim = c(C, length(ukey)))
+
+    first <- match(ukey, key0)
+    label <- if (k == 0L) {
+      rep(AnyRowTxt, length(ukey))
+    } else {
+      paste0(strrep(" ", (k - 1L) * indent), ev_dec[[k]][base$i[first]])
+    }
+    # ORD / sort codes of all K variables; absent deeper levels are NA
+    ords <- lapply(seq_len(K), function(j) {
+      if (j <= k) ev_ord[[j]][base$i[first]] else rep(NA_real_, length(ukey))
+    })
+    sorts <- lapply(seq_len(K), function(j) {
+      if (j <= k) srt_ord[[j]][base$i[first]] else rep(NA_real_, length(ukey))
+    })
+    uncode <- if (k == 0L) rep(FALSE, length(ukey)) else ev_val[[k]][base$i[first]] == uncode_str
+    levels_res[[k + 1L]] <- list(rk = base$rk[first], level = k, label = label,
+                                 N = n_arr, E = e_arr, ords = ords, sorts = sorts,
+                                 uncode = uncode)
+  }
+  levels_res[!vapply(levels_res, is.null, logical(1))]
+}
+
+# Stack the per-level results into the flat row table plus N / E matrices.
+desp_event_rows <- function(levels_res, K) {
+  rows <- do.call(rbind, lapply(levels_res, function(r) {
+    data.frame(rk = r$rk, level = r$level, label = r$label, uncode = r$uncode,
+               stringsAsFactors = FALSE)
+  }))
+  for (j in seq_len(K)) {
+    rows[[paste0("o", j)]] <- unlist(lapply(levels_res, function(r) r$ords[[j]]))
+    rows[[paste0("s", j)]] <- unlist(lapply(levels_res, function(r) r$sorts[[j]]))
+  }
+  list(rows = rows,
+       Nmat = do.call(cbind, lapply(levels_res, function(r) r$N)),
+       Emat = do.call(cbind, lapply(levels_res, function(r) r$E)))
+}
+
+# Build and apply the multi-column sort order of the output rows.
+#   * row block, then per hierarchy level j (1..K):
+#       - position of the "Not coded" row (TOP = -1 / BOTTOM = 1) inside
+#         level j; ancestors (level < j) sort before their children (-Inf)
+#       - one key per FREQ*/EVENT* keyword: minus the count of the closest
+#         ancestor row (descending; rows without a count sort last, -Inf)
+#       - the SortLists code of level j
+#   * finally the hierarchy level itself
+desp_event_order <- function(rows, Nmat, Emat, keys, col_slots, C, K, uncode_pos) {
+  # Resolve which column each FREQn / EVENTn key refers to.
+  sort_ci <- if (!length(keys)) integer(0) else {
+    vapply(keys, function(k) {
+      pos <- sub("^(FREQ|EVENT)", "", k)
+      if (identical(pos, "O")) return(which.max(col_slots$ORD))
+      i <- suppressWarnings(as.integer(pos))
+      if (is.na(i) || i < 1L || i > C) {
+        desp_warn("SortLists key ", k, " out of range, column 1 used instead.")
+        return(1L)
+      }
+      i
+    }, integer(1))
+  }
+
+  ord_cols <- list(rows$rk)
+  # full hierarchy path of a row, used to look up ancestor counts
+  path_of <- function(depth) {
+    do.call(paste, c(list(rows$rk),
+                     lapply(seq_len(depth), function(z) rows[[paste0("o", z)]]),
+                     sep = "\r"))
+  }
+  for (j in seq_len(K)) {
+    # the uncoded ("Not coded") row is always first or last within its level,
+    # whether or not a frequency sort was requested; this key precedes the
+    # frequency keys and the level's own ORD so it overrides both, while
+    # ancestors (level < j) keep sorting before their children
+    ord_cols[[length(ord_cols) + 1L]] <-
+      ifelse(rows$uncode & rows$level == j,
+             if (uncode_pos == "BOTTOM") 1 else -1,
+             ifelse(rows$level < j, -Inf, 0))
+    if (length(keys)) {
+      for (ki in seq_along(keys)) {
+        cnt <- if (grepl("^EVENT", keys[ki])) Emat[sort_ci[ki], ] else Nmat[sort_ci[ki], ]
+        vals <- rep(Inf, nrow(rows))
+        lvl_j <- rows$level == j
+        if (any(lvl_j)) {
+          # count of the level-j row that is an ancestor of each row
+          path <- path_of(j)
+          map <- stats::setNames(cnt[lvl_j], path[lvl_j])
+          hit <- rows$level >= j
+          v <- unname(map[path])
+          v[is.na(v)] <- Inf
+          vals[hit] <- v[hit]
+        }
+        ord_cols[[length(ord_cols) + 1L]] <- -vals
+      }
+    }
+    ovals <- rows[[paste0("s", j)]]
+    ovals[is.na(ovals)] <- -Inf
+    ord_cols[[length(ord_cols) + 1L]] <- ovals
+  }
+  ord_cols[[length(ord_cols) + 1L]] <- rows$level
+  do.call(order, ord_cols)
+}
+
+#' Event occurrence tables
+#'
+#' R equivalent of the SAS `%event` macro: counts subjects with at least one
+#' event and the number of events, by a hierarchy of variables (typically
+#' system organ class and preferred term).
+#'
+#' @inheritParams ratio
+#' @param VarLists Hierarchy of character variables, e.g. `"SOC PT"`. The last
+#'   level is used as the displayed row label (indented with `IndentSpace`).
+#' @param SortLists Variables giving the sort order of each `VarLists`
+#'   variable, optionally followed by `|` and `FREQ`/`EVENT` keywords for
+#'   descending frequency or event-count sorting, e.g.
+#'   `"SOCCODE PTCODE | freqo"`, `"SOCCODE PTCODE | event1"`.
+#' @param NodupVars Variable used to count unique subjects (default
+#'   `"USUBJID"`).
+#' @param RankVar Variable used to remove duplicate events, e.g. the toxicity
+#'   grade: only the record with the highest value per subject and event is
+#'   kept.
+#' @param RankVarOrder `"descending"` (default) or `"ascending"`.
+#' @param ExcludeRankVarValues `RankVar` values that are not used to remove
+#'   duplicates.
+#' @param IncTotalCol `"Y"`/`"N"`. Add a `Total` column.
+#' @param IncTotalRow Kept for compatibility with the SAS macro; the total row
+#'   of `event()` is driven by `IncAnyRow`.
+#' @param IncAnyRow `"Y"`/`"N"`. Add the overall "at least one event" row.
+#' @param AnyRowTxt Text of the overall row.
+#' @param RowStyle Output style, e.g. `"event"`, `"event1"`, `"event2"`.
+#' @param IndentSpace Number of spaces used to indent each hierarchy level.
+#' @param UncodePosition `"BOTTOM"` or `"TOP"`: where the unmatched/missing
+#'   value row is placed.
+#'
+#' @return A data frame with the row stratification columns, `LEVEL`, `LABEL`,
+#'   `ROW`, `ROWLABEL` and one `COL<j>` column per column group.
+#'
+#' @examples
+#' adae <- data.frame(
+#'   USUBJID = c("S1", "S1", "S2", "S3"),
+#'   TRT01P = c("TRT 1", "TRT 1", "TRT 1", "Placebo"),
+#'   SOC = c("Blood", "Blood", "Skin", "Blood"),
+#'   PT = c("Anaemia", "Anaemia", "Rash", "Anaemia")
+#' )
+#' desp_set_formats(list(
+#'   TRTN = c(`1` = "TRT 1", `4` = "Placebo"),
+#'   SOCF = c(Blood = "Blood and lymphatic system disorders",
+#'            Skin = "Skin and subcutaneous tissue disorders"),
+#'   PTF = c(Anaemia = "Anaemia", Rash = "Rash")
+#' ))
+#' event(adae, VarLists = "SOC PT", ColVars = "TRT01P",
+#'       VarFmts = "SOC:SOCF|PT:PTF|TRT01P:TRTN",
+#'       SortLists = "SOC PT", RowStyle = "event")
+#' @export
+event <- function(InDs, OutDs = NULL, VarLists, SortLists = NULL,
+                  NodupVars = "USUBJID", RankVar = NULL,
+                  RankVarOrder = "descending", ExcludeRankVarValues = NULL,
+                  ColVars = NULL, RowVars = NULL, VarFmts = NULL,
+                  IncTotalCol = "Y", IncTotalRow = "Y", IncAnyRow = "Y",
+                  AnyRowTxt = "At least one TEAE", RowStyle = NULL,
+                  PctStyle = NULL, DenDs = NULL, DenColVars = NULL,
+                  DenRowVars = NULL, IndentSpace = NULL,
+                  UncodePosition = "BOTTOM", Debug = "N") {
+  # ---- 1. arguments and validation --------------------------------------
+  env <- parent.frame()
+  data <- desp_as_data(InDs, env, "InDs")
+  if (missing(VarLists) || !length(VarLists) ||
+      !nzchar(paste(VarLists, collapse = ""))) {
+    desp_stop("ERROR: VarLists not specified.")
+  }
+  style <- desp_get_style(RowStyle)
+  pct_style <- desp_pct_style(PctStyle)
+  tot_col <- desp_yn(IncTotalCol, "IncTotalCol")
+  any_row <- desp_yn(IncAnyRow, "IncAnyRow")
+  indent <- as.integer(IndentSpace %||% desp_opt("indent"))
+  uncode_pos <- toupper(trimws(as.character(UncodePosition %||% "BOTTOM")))
+  if (!uncode_pos %in% c("BOTTOM", "TOP")) {
+    desp_stop("ERROR: UncodePosition can only be BOTTOM or TOP.")
+  }
+  rank_order <- toupper(trimws(as.character(RankVarOrder %||% "descending")))
+  if (!rank_order %in% c("DESCENDING", "ASCENDING")) {
+    desp_stop("ERROR: RankVarOrder can only be DESCENDING or ASCENDING.")
+  }
+  # event() has no Missing column/row; IncTotalRow is accepted for
+  # compatibility only (the total row is the IncAnyRow row).
+  flags <- list(miss_col = FALSE, tot_col = tot_col,
+                miss_row = FALSE, tot_row = FALSE)
+
+  # ---- 2. roles, row blocks and column slots ----------------------------
+  roles <- desp_roles(data, RowVars, ColVars, VarLists, VarFmts, NULL, NULL)
+  hier <- roles$lst$vars
+  bad <- hier[!vapply(data[hier], function(z) is.character(z) || is.factor(z), logical(1))]
+  if (length(bad)) {
+    desp_stop("ERROR: VarLists: ", paste(bad, collapse = " "),
+              " all variables type should be character, please confirm.")
+  }
+  K <- length(hier)
+  if (K < 1L) desp_stop("ERROR: VarLists not specified.")
+
+  n <- nrow(data)
+  uncode_str <- desp_opt("uncode_str")
+
+  rb <- desp_row_block(data, roles)
+  grid <- rb$grid
+  R <- rb$R
+  rk <- rb$rk
+
+  # ---- 3. hierarchy codes and sort codes ---------------------------------
+  hc <- desp_event_hierarchy(data, hier, roles$lst$tab, uncode_str)
+  ev_ord <- hc$ord
+  ev_dec <- hc$dec
+  ev_val <- hc$val
+
+  parsed <- desp_sort_lists(SortLists, hier)
+  sort_vars <- desp_resolve_vars(data, parsed$vars, "SortLists")
+  srt_ord <- desp_event_sort_ords(data, sort_vars, hier, ev_ord, VarFmts)
+
+  # ---- 4. column slots ----------------------------------------------------
+  col_slots <- desp_total_slot(desp_slot_table(roles$col, FALSE, tot_col))
+  C <- nrow(col_slots)
+  col_rec <- desp_col_records(data, roles$col, FALSE, tot_col)
+
+  # ---- 5. subject id and record table ------------------------------------
+  # NodupVars identifies the counted subject; without it every record counts.
+  subj <- if (!is.null(NodupVars) && length(NodupVars) &&
+              nzchar(paste(NodupVars, collapse = ""))) {
+    v <- desp_resolve_vars(data, NodupVars, "NodupVars")
+    desp_as_key(data[[v[1L]]])
+  } else {
+    as.character(seq_len(n))
+  }
+
+  # one row per (record, column slot) with the record's row block and column
+  base <- merge(data.frame(i = seq_len(n), rk = rk), col_rec, by = "i", sort = FALSE)
+  base$ci <- match(base$ord, col_slots$ORD)
+  base <- base[!is.na(base$rk) & !is.na(base$ci), , drop = FALSE]
+
+  # ---- 6. RankVar de-duplication -----------------------------------------
+  base <- desp_event_dedup(base, data, subj, ev_ord, srt_ord, C,
+                           RankVar, rank_order, ExcludeRankVarValues, Debug)
+  if (desp_yn(Debug, "Debug")) {
+    desp_note("[rdesp] event(): ", n, " records, ", nrow(base),
+              " after RankVar de-duplication, ", length(unique(subj[base$i])),
+              " distinct NodupVars.")
+  }
+
+  # ---- 7. aggregate every hierarchy level --------------------------------
+  levels_res <- desp_event_levels(base, subj, C, K, any_row, ev_ord, srt_ord,
+                                  ev_dec, ev_val, uncode_str, AnyRowTxt, indent)
+  lr <- desp_event_rows(levels_res, K)
+  rows <- lr$rows
+  Nmat <- lr$Nmat
+  Emat <- lr$Emat
+
+  # ---- 8. sort the rows ---------------------------------------------------
+  idx <- desp_event_order(rows, Nmat, Emat, parsed$keys, col_slots, C, K, uncode_pos)
+  rows <- rows[idx, , drop = FALSE]
+  Nmat <- Nmat[, idx, drop = FALSE]
+  Emat <- Emat[, idx, drop = FALSE]
+
+  # ---- 9. percentages -----------------------------------------------------
+  den_colvars <- if (is.null(DenColVars)) ColVars else DenColVars
+  den_mat <- desp_denominator(
+    DenDs = if (is.null(DenDs)) data else desp_as_data(DenDs, env, "DenDs"),
+    DenRowVars = DenRowVars %||% RowVars,
+    DenColVars = den_colvars,
+    VarFmts = VarFmts,
+    flags = flags,
+    grid = grid,
+    R = R,
+    col_slots = col_slots
+  )
+  pct_mat <- Nmat * 100 / den_mat[, rows$rk, drop = FALSE]
+
+  # ---- 10. assemble the wide result --------------------------------------
+  nr <- nrow(rows)
+  blocks <- vector("list", length(style))
+  for (s in seq_along(style)) {
+    tpl <- style[[s]]$key
+    if (!nzchar(tpl)) tpl <- "-"
+    cells <- matrix(NA_character_, nrow = nr, ncol = C)
+    for (ci in seq_len(C)) {
+      x <- rep(tpl, nr)
+      values <- list(NOBS = desp_fmt_int(Nmat[ci, ]),
+                     EVENT = desp_fmt_int(Emat[ci, ]),
+                     PCT = desp_fmt_pct(pct_mat[ci, ], pct_style))
+      for (k in names(values)) x <- desp_fill_vec(x, k, values[[k]])
+      # no denominator: show 0 rather than "0 (NA)"
+      zero <- is.na(pct_mat[ci, ])
+      x[zero] <- "0"
+      cells[, ci] <- x
+    }
+    block <- data.frame(.row = seq_len(nr), ROW = s,
+                        ROWLABEL = trimws(style[[s]]$text), stringsAsFactors = FALSE)
+    colnames(cells) <- paste0("COL", seq_len(C))
+    blocks[[s]] <- cbind(block, as.data.frame(cells, stringsAsFactors = FALSE))
+  }
+  out <- do.call(rbind, blocks)
+  out <- out[order(out$.row, out$ROW), , drop = FALSE]
+
+  # row description: hierarchy level and indented label; RowVars keys in front
+  body <- data.frame(LEVEL = rows$level, LABEL = rows$label, stringsAsFactors = FALSE)
+  body <- body[out$.row, , drop = FALSE]
+  if (ncol(grid$ord)) {
+    keys_df <- cbind(as.data.frame(grid$ord[rows$rk, , drop = FALSE], stringsAsFactors = FALSE),
+                     as.data.frame(grid$decode[rows$rk, , drop = FALSE], stringsAsFactors = FALSE))
+    keys_df <- keys_df[out$.row, , drop = FALSE]
+    out <- cbind(keys_df, body, out[, c("ROW", "ROWLABEL", paste0("COL", seq_len(C)))])
+  } else {
+    out <- cbind(body, out[, c("ROW", "ROWLABEL", paste0("COL", seq_len(C)))])
+  }
+  rownames(out) <- NULL
+
+  # ---- 11. attributes and OutDs ------------------------------------------
+  attr(out, "column.info") <- desp_column_info(
+    col_slots,
+    apply(den_mat, 1, function(z) if (all(is.na(z))) NA_integer_ else max(z, na.rm = TRUE))
+  )
+  attr(out, "row.style") <- vapply(style, function(s) s$text, character(1))
+  attr(out, "pct.style") <- pct_style
+  desp_store_output(out, OutDs, env)
+}
+
+ev_ord_at <- function(lst, i) lapply(lst, function(z) z[i])
+srt_ord_at <- function(lst, i) lapply(lst, function(z) z[i])

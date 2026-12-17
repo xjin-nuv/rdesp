@@ -1,0 +1,184 @@
+test_that("event() reports subject counts and event counts per hierarchy level", {
+  use_desp_fixture()
+  adae <- desp_test_adae()
+  adsl <- desp_test_adsl()
+  r <- event(adae, VarLists = "SOC PT", ColVars = "TRT01PN",
+             VarFmts = desp_test_evfmts(), DenDs = adsl, DenColVars = "TRT01PN",
+             RowStyle = "event")
+
+  expect_equal(names(r), c("LEVEL", "LABEL", "ROW", "ROWLABEL",
+                           "COL1", "COL2", "COL3", "COL4"))
+  expect_equal(r$LEVEL, c(0, 0, 1, 1, 2, 2, 1, 1, 2, 2))
+  expect_equal(r$LABEL[1:2], c("At least one TEAE", "At least one TEAE"))
+  expect_equal(r$LABEL[5:6], c("    Anaemia", "    Anaemia"))
+  expect_equal(r$ROWLABEL[1:2], c("n (%)", "event"))
+  expect_equal(attr(r, "row.style"), c("n (%)", "event"))
+
+  # Any TEAE row: 3 of 4, 0 of 0, 2 of 4, 5 of 8
+  expect_equal(r$COL1[1:2], c("3 ( 75.0)", "6"))
+  expect_equal(r$COL2[1:2], c("0", "0"))
+  expect_equal(r$COL3[1:2], c("2 ( 50.0)", "2"))
+  expect_equal(r$COL4[1:2], c("5 ( 62.5)", "8"))
+
+  # Blood/Anaemia: 2 subjects, 3 events (TRT 1)
+  expect_equal(r$COL1[3:4], c("2 ( 50.0)", "3"))
+  # Skin/Rash: 2 subjects, 3 events (TRT 1)
+  expect_equal(r$COL1[7:8], c("2 ( 50.0)", "3"))
+})
+
+test_that("AnyRow can be switched off", {
+  use_desp_fixture()
+  r <- event(desp_test_adae(), VarLists = "SOC PT", VarFmts = desp_test_evfmts(),
+             RowStyle = "event", IncAnyRow = "N", IncTotalCol = "N")
+  expect_false(any(r$LEVEL == 0))
+  expect_equal(unique(r$LABEL), c("Blood", "    Anaemia", "Skin", "    Rash"))
+})
+
+test_that("IndentSpace controls the indentation of the child level", {
+  use_desp_fixture()
+  adae <- desp_test_adae()
+  r2 <- event(adae, VarLists = "SOC PT", VarFmts = desp_test_evfmts(),
+              RowStyle = "event1", IndentSpace = 2, IncAnyRow = "N")
+  expect_equal(r2$LABEL, c("Blood", "  Anaemia", "Skin", "  Rash"))
+  expect_equal(r2$ROWLABEL, c("n (%) event", "n (%) event", "n (%) event",
+                              "n (%) event"))
+
+  r0 <- event(adae, VarLists = "SOC PT", VarFmts = desp_test_evfmts(),
+              RowStyle = "event1", IndentSpace = 0, IncAnyRow = "N")
+  expect_equal(r0$LABEL, c("Blood", "Anaemia", "Skin", "Rash"))
+})
+
+test_that("RankVar keeps the most severe record of each subject and event", {
+  use_desp_fixture()
+  adae <- desp_test_adae()
+  adsl <- desp_test_adsl()
+  call_ev <- function(...) {
+    event(adae, VarLists = "SOC PT", ColVars = "TRT01PN",
+          VarFmts = desp_test_evfmts(), DenDs = adsl, DenColVars = "TRT01PN",
+          RowStyle = "event", IncAnyRow = "N", ...)
+  }
+
+  # without RankVar S01 has 2 Anaemia records and S03 has 2 Rash records
+  r0 <- call_ev()
+  expect_equal(r0$COL1[r0$LABEL == "    Anaemia" & r0$ROWLABEL == "event"], "3")
+  expect_equal(r0$COL1[r0$LABEL == "    Rash" & r0$ROWLABEL == "event"], "3")
+
+  # with RankVar (descending) only the highest severity record is counted,
+  # the number of subjects does not change
+  r1 <- call_ev(RankVar = "AESEV")
+  expect_equal(r1$COL1[r1$LABEL == "    Anaemia" & r1$ROWLABEL == "event"], "2")
+  expect_equal(r1$COL1[r1$LABEL == "    Anaemia" & r1$ROWLABEL == "n (%)"], "2 ( 50.0)")
+  expect_equal(r1$COL1[r1$LABEL == "    Rash" & r1$ROWLABEL == "event"], "2")
+  expect_equal(r1$COL3[r1$LABEL == "    Rash" & r1$ROWLABEL == "event"], "1")
+})
+
+test_that("ExcludeRankVarValues keeps the excluded values out of the de-duplication", {
+  use_desp_fixture()
+  adae <- desp_test_adae()
+  adsl <- desp_test_adsl()
+  call_ev <- function(...) {
+    event(adae, VarLists = "SOC PT", ColVars = "TRT01PN",
+          VarFmts = desp_test_evfmts(), DenDs = adsl, DenColVars = "TRT01PN",
+          RowStyle = "event", IncAnyRow = "N", RankVar = "AESEV", ...)
+  }
+
+  # ascending keeps MILD, S03's SEVERE record is dropped -> 2 Rash events
+  asc <- call_ev(RankVarOrder = "ascending")
+  expect_equal(asc$COL1[asc$LABEL == "    Rash" & asc$ROWLABEL == "event"], "2")
+
+  # excluding SEVERE from the ranking keeps that record as well -> 3 events,
+  # the number of subjects does not change
+  ex <- call_ev(RankVarOrder = "ascending", ExcludeRankVarValues = "3")
+  expect_equal(ex$COL1[ex$LABEL == "    Rash" & ex$ROWLABEL == "event"], "3")
+  expect_equal(ex$COL1[ex$LABEL == "    Rash" & ex$ROWLABEL == "n (%)"], "2 ( 50.0)")
+})
+
+test_that("NodupVars drives how subjects are counted", {
+  use_desp_fixture()
+  adae <- desp_test_adae()
+  # count unique SOC instead of subjects: one "subject" per SOC value
+  r <- event(adae, VarLists = "PT", VarFmts = desp_test_evfmts(),
+             RowStyle = "event2", IncAnyRow = "N", IncTotalCol = "N",
+             NodupVars = "SOC")
+  expect_equal(r$LABEL, c("Anaemia", "Rash"))
+  expect_equal(r$COL1, c("1 ( 12.5)", "1 ( 12.5)"))
+
+  # the default counts unique USUBJID instead
+  r2 <- event(adae, VarLists = "PT", VarFmts = desp_test_evfmts(),
+              RowStyle = "event2", IncAnyRow = "N", IncTotalCol = "N")
+  expect_equal(r2$COL1, c("3 ( 37.5)", "3 ( 37.5)"))
+})
+
+test_that("SortLists sorts levels by total frequency descending", {
+  use_desp_fixture()
+  ad <- data.frame(
+    USUBJID = c("S01", "S02", "S02", "S03", "S03"),
+    SOC = c("1", "2", "2", "2", "2"),
+    PT = c("1", "2", "2", "2", "2"),
+    TRT01PN = 1,
+    stringsAsFactors = FALSE
+  )
+  r <- event(ad, VarLists = "SOC PT", SortLists = "SOC PT | freqo",
+             VarFmts = desp_test_evfmts(), RowStyle = "event2",
+             IncAnyRow = "N", IncTotalCol = "N")
+  expect_equal(r$LABEL, c("Skin", "    Rash", "Blood", "    Anaemia"))
+  expect_equal(r$COL1, c("2 ( 40.0)", "2 ( 40.0)", "1 ( 20.0)", "1 ( 20.0)"))
+
+  # without a frequency key the format order (Blood before Skin) is kept
+  r2 <- event(ad, VarLists = "SOC PT", VarFmts = desp_test_evfmts(),
+              RowStyle = "event2", IncAnyRow = "N", IncTotalCol = "N")
+  expect_equal(r2$LABEL, c("Blood", "    Anaemia", "Skin", "    Rash"))
+})
+
+test_that("UncodePosition places the uncoded row top or bottom within its level", {
+  use_desp_fixture()
+  adae <- desp_test_adae()
+  adae$PT[7] <- NA  # S04 Anaemia -> Not coded
+  call_ev <- function(...) {
+    event(adae, VarLists = "SOC PT", VarFmts = desp_test_evfmts(),
+          RowStyle = "event2", IncAnyRow = "N", ...)
+  }
+
+  bottom <- call_ev()
+  expect_equal(bottom$LABEL, c("Blood", "    Anaemia", "    Not coded",
+                               "Skin", "    Rash"))
+  expect_equal(bottom$COL1[bottom$LABEL == "    Not coded"], "1 ( 12.5)")
+
+  top <- call_ev(UncodePosition = "TOP")
+  expect_equal(top$LABEL, c("Blood", "    Not coded", "    Anaemia",
+                            "Skin", "    Rash"))
+
+  # the position also wins over the frequency sort
+  top_sort <- call_ev(SortLists = "SOC PT | freqo", UncodePosition = "TOP")
+  expect_equal(top_sort$LABEL, c("Blood", "    Not coded", "    Anaemia",
+                                 "Skin", "    Rash"))
+  bottom_sort <- call_ev(SortLists = "SOC PT | freqo", UncodePosition = "BOTTOM")
+  expect_equal(bottom_sort$LABEL, c("Blood", "    Anaemia", "    Not coded",
+                                    "Skin", "    Rash"))
+})
+
+test_that("an uncoded value at the top level follows UncodePosition as well", {
+  use_desp_fixture()
+  adae <- desp_test_adae()
+  adae$SOC[1] <- NA
+  r <- event(adae, VarLists = "SOC PT", VarFmts = desp_test_evfmts(),
+             RowStyle = "event2", IncAnyRow = "N", UncodePosition = "TOP")
+  expect_equal(r$LABEL[1], "Not coded")
+  expect_equal(r$LEVEL[1], 1)
+})
+
+test_that("event() validates its arguments", {
+  use_desp_fixture()
+  adae <- desp_test_adae()
+
+  expect_error(event(adae, VarLists = "SOC", VarFmts = desp_test_evfmts(),
+                     RowStyle = "event", UncodePosition = "X"),
+               "can only be BOTTOM or TOP")
+  expect_error(event(adae, VarLists = "SOC PT", VarFmts = desp_test_evfmts(),
+                     RowStyle = "event", RankVar = "AESEV", RankVarOrder = "bogus"),
+               "DESCENDING or ASCENDING")
+  expect_error(event(adae, VarLists = "NOPE", RowStyle = "event"), "not exist")
+  expect_error(event(adae, RowStyle = "event"), "VarLists not specified")
+  expect_error(event(adae, VarLists = "SOC PT", RowStyle = "nostyle"),
+               "not exists in StatStyle")
+})

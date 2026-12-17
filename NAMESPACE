@@ -1,0 +1,15 @@
+# Exported functions
+export(ratio)
+export(means)
+export(event)
+export(popno)
+
+# Configuration API (StatStyle / StatFormat / StatDecim)
+export(desp_read_config)
+export(desp_options)
+export(desp_set_formats)
+export(desp_get_formats)
+export(desp_set_styles)
+export(desp_get_styles)
+export(desp_set_decim)
+export(desp_get_decim)

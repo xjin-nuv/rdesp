@@ -1,0 +1,24 @@
+Package: rdesp
+Title: Descriptive Statistics Tables for Clinical Study Reports
+Version: 1.0.0
+Authors@R:
+    person("Xin", "Jin", role = c("aut", "cre"), email = "xin.jin@nuvationbio.com")
+Description: An R re-implementation of the SAS 'desp' macro family used for
+    statistical reporting in clinical trials. Provides three table generators:
+    ratio() for frequency and percentage tables (demographics, disposition,
+    medical history), means() for descriptive statistics of continuous
+    variables (laboratory values, vital signs), and event() for event
+    occurrence tables (adverse events by system organ class and preferred
+    term); popno() reproduces the population-count helper used for table
+    headers and footnotes. Output styles, value formats and decimal precision
+    are driven by a configuration workbook (StatStyle / StatFormat / StatDecim
+    sheets), so the same shell definition can be shared between the SAS and R
+    pipelines.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+Depends: R (>= 3.6)
+Imports: stats, utils
+Suggests: testthat (>= 3.0.0), withr
+Config/testthat/edition: 3
+Config/roxygen2/version: 8.1.2
