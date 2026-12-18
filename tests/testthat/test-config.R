@@ -51,6 +51,23 @@ test_that("desp_set_styles() merges into the style registry", {
                "not exists in StatStyle")
 })
 
+test_that("desp_set_styles() overwrites a same-name style as a whole", {
+  local_desp()
+  before <- desp_get_styles()
+  desp_set_styles(list(
+    PCT = list(list(text = "N", key = "NOBS"), list(text = "pct", key = "PCT")),
+    MYSTYLE = list(list(text = "A", key = "NOBS"))
+  ))
+  after <- desp_get_styles()
+  # the built-in pct (1 row) is replaced by the 2 rows given here
+  expect_equal(vapply(after$pct, function(r) r$text, character(1)), c("N", "pct"))
+  expect_equal(vapply(after$pct, function(r) r$key, character(1)),
+               c("NOBS", "PCT"))
+  # other built-in styles are untouched and the new one is appended
+  expect_equal(after$nobs, before$nobs)
+  expect_equal(names(after), c(names(before), "mystyle"))
+})
+
 test_that("desp_set_decim() stores the StatDecim sheet", {
   local_desp()
   d <- desp_set_decim(data.frame(VARNAME = "age", VARCODE = "", RAWDECIM = 2))
@@ -85,11 +102,13 @@ test_that("desp_reset() restores the whole configuration", {
   snap <- desp_snapshot()
   desp_set_formats(list(FOO = c(a = "A")))
   desp_set_decim(data.frame(VARNAME = "X", VARCODE = "", RAWDECIM = 1L))
+  desp_set_styles(list(pct = list(list(text = "X", key = "NOBS"))))
   desp_options(pct_style = "8.0")
 
   expect_equal(desp_get_formats()$FMT, "FOO")
   desp_reset(snap)
   expect_equal(desp_get_formats(), snap$formats)
+  expect_equal(desp_get_styles(), snap$styles)
   expect_equal(desp_get_decim(), snap$decim)
   expect_equal(do.call(desp_options, list()), snap$opt)
 })
@@ -122,6 +141,23 @@ test_that("desp_read_config() defaults to the bundled workbook", {
   expect_type(res, "list")
   expect_true(all(c("formats", "styles", "decim") %in% names(res)))
   expect_equal(res$formats, desp_get_formats())
+})
+
+test_that("desp_read_config() overwrites built-in styles with same-name workbook styles", {
+  local_desp()
+  # tamper with built-in styles, then let the workbook replace them
+  desp_set_styles(list(
+    pct = list(list(text = "tampered", key = "NOBS")),
+    keepme = list(list(text = "kept", key = "NOBS"))
+  ))
+  desp_read_config(verbose = FALSE)
+  after <- desp_get_styles()
+  st <- after$pct
+  expect_equal(vapply(st, function(r) r$text, character(1)), "n (%)")
+  expect_equal(vapply(st, function(r) r$key, character(1)), "NOBS (PCT)")
+  # styles absent from the workbook are kept
+  expect_true("keepme" %in% names(after))
+  expect_equal(after$keepme[[1]]$text, "kept")
 })
 
 test_that("desp_read_config() reports a missing workbook", {

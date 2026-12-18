@@ -113,6 +113,10 @@
 #' loads the shipped configuration. Pass `path` to read the live workbook of
 #' the SAS pipeline instead (e.g. on a shared drive).
 #'
+#' Styles read from the workbook overwrite built-in styles of the same name
+#' (see [desp_set_styles()]); built-in styles not present in the workbook are
+#' kept. `StatFormat` and `StatDecim` replace the current registries.
+#'
 #' @param path Path to the `.xlsm` / `.xlsx` workbook. `NULL` (default) reads
 #'   the workbook bundled with the package.
 #' @param verbose Print a short summary of what has been read.

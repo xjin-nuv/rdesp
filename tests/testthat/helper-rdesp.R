@@ -60,6 +60,7 @@ desp_test_adae <- function() {
 desp_snapshot <- function() {
   list(opt = do.call(desp_options, list()),
        formats = desp_get_formats(),
+       styles = desp_get_styles(),
        decim = desp_get_decim())
 }
 
@@ -67,6 +68,10 @@ desp_reset <- function(snap) {
   do.call(desp_options, snap$opt)
   desp_set_formats(snap$formats)
   desp_set_decim(snap$decim)
+  # styles can only be replaced by name through the public setter, so restore
+  # the whole registry directly (drops styles added during the test)
+  reg <- rdesp:::.rdesp
+  reg$styles <- snap$styles
   invisible(NULL)
 }
 

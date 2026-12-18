@@ -29,7 +29,8 @@ StatStyle template verbatim: \code{NOBS}, \code{PCT}, \code{EVENT},
 by the formatted values.
 
 Styles are merged into the registry: a style with an existing name is
-replaced, all other registered styles are kept.
+replaced (the whole definition is overwritten, rows are not merged), all
+other registered styles are kept.
 }
 \examples{
 desp_get_styles()[["pct"]]

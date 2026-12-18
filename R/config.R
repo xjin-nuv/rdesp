@@ -196,7 +196,8 @@ desp_format_table <- function(fmt) {
 #' Register output styles (StatStyle sheet)
 #'
 #' Styles are merged into the registry: a style with an existing name is
-#' replaced, all other registered styles are kept.
+#' replaced (the whole definition is overwritten, rows are not merged), all
+#' other registered styles are kept.
 #'
 #' @param x A named list of styles; each style is a list of rows, each row a
 #'   list with `text` (the row label) and `key` (the StatStyle STATICKEY
@@ -210,7 +211,11 @@ desp_set_styles <- function(x) {
   }
   nm <- tolower(names(x))
   names(x) <- nm
-  .rdesp$styles <- utils::modifyList(.rdesp$styles, x)
+  # Assign by name: an existing style is replaced as a whole (modifyList()
+  # would recurse into the row lists and drop the unnamed rows).
+  old <- .rdesp$styles
+  old[nm] <- x
+  .rdesp$styles <- old
   invisible(.rdesp$styles)
 }
 

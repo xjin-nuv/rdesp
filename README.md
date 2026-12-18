@@ -33,7 +33,9 @@ desp_read_config("//server/.../odstf/MainConfig.xlsm")  # live SAS-side workbook
 - **StatFormat** (`FMT, VALUE, DECODE, ORD`) → value labels and ordering;
   attach to variables with `VarFmts = "SAFFL:YN|AGEGRP1:AGEGRP"`.
 - **StatStyle** (`NAME, TYPE, ROW1..ROW10`) → output row templates;
-  `RowStyle = "pct"` picks the `NOBS (PCT)` row.
+  `RowStyle = "pct"` picks the `NOBS (PCT)` row. Styles read from a workbook
+  overwrite built-in styles with the same name (the whole definition is
+  replaced); built-in styles not present in the workbook are kept.
 - **StatDecim** → decimal-place overrides for `means()`.
 
 You can also skip Excel entirely:

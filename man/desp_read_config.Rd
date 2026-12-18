@@ -26,6 +26,11 @@ A copy of the workbook is bundled with the package
 arguments loads the shipped configuration. Pass \code{path} to read the live
 workbook of the SAS pipeline instead (e.g. on a shared drive).
 
+Styles read from the workbook overwrite built-in styles of the same name
+(see \code{\link{desp_set_styles}}); built-in styles not present in the
+workbook are kept. \code{StatFormat} and \code{StatDecim} replace the current
+registries.
+
 The sheet layouts expected are the ones produced for the SAS macros:
 \code{StatFormat} holds \code{Name | Value | Decode}, \code{StatStyle} holds
 \code{Name | Type | Row1..Row10} with one \code{TEXT} and one
