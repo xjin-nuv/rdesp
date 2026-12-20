@@ -117,7 +117,7 @@ ratio <- function(InDs, OutDs = NULL, VarLists, VarOrder = NULL, VarLabels = NUL
   # ---- 4. counts per (column, level, row block) --------------------------
   lst_rec <- desp_lst_records(data, roles$lst, flags$miss_row, flags$tot_row)
   col_rec <- desp_col_records(data, roles$col, flags$miss_col, flags$tot_col)
-  n_arr <- desp_count_array(lst_rec, col_rec, rk, lst_slots, col_slots, R)$n
+  n_arr <- desp_count_array(lst_rec, col_rec, rk, lst_slots, col_slots, R)
 
   # ---- 5. denominators and percentages -----------------------------------
   # DenColVars defaults to ColVars so that each column gets its own

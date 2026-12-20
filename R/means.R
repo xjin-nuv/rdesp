@@ -42,15 +42,15 @@ desp_stats_one <- function(v) {
 }
 
 # Number of decimals present in the raw data (capped at desp_defaultMaxDecim).
+# Decimals present = the widest precision still needed to keep every value
+# unchanged; avoids formatting the whole column as text.
 desp_raw_decim <- function(v) {
   v <- v[!is.na(v)]
   if (!length(v)) return(0L)
-  s <- formatC(desp_round(v, desp_opt("max_decim")), format = "f",
-               digits = desp_opt("max_decim"), drop0trailing = TRUE)
-  s <- trimws(s)
-  d <- ifelse(grepl(".", s, fixed = TRUE),
-              nchar(sub("^[^.]*\\.", "", s)), 0L)
-  as.integer(max(d))
+  d <- desp_opt("max_decim")
+  v <- desp_round(v, d)
+  while (d > 0L && all(desp_round(v, d - 1L) == v)) d <- d - 1L
+  as.integer(d)
 }
 
 # Absolute decimal override coming from the StatDecim sheet (DecimVars).
@@ -108,45 +108,49 @@ desp_fmt_fixed <- function(values, digits) {
   out
 }
 
-# Scatter the statistics of the occupied cells into a C x L x R array.
-# `stats` is the result of split(values, key) with numeric keys `keys`; cells
-# without any record keep NA.
-desp_stat_array <- function(stat, stats, keys, R, L, C) {
-  a <- rep(NA_real_, R * L * C)
-  a[keys] <- vapply(stats, function(z) z[[stat]], numeric(1))
-  array(a, dim = c(C, L, R))
-}
-
 # Collect the values of every cell and summarise them with desp_stats_one().
-# Long data: one row per (record, VarLists variable); joined with the column
-# slots of the record; grouped by (row block, variable, column).
+# Every record contributes its value to each of its column slots; the cells
+# are the tuples (row block, VarLists variable, column slot), keyed by one
+# integer in 1..(R*L*C).  No long data frame / merge is built.
 desp_means_stats <- function(data, num_vars, li_of_var, col_slots, col_rec,
                              rk, R, L, C) {
-  n <- nrow(data)
-  parts <- lapply(seq_along(num_vars), function(j) {
-    data.frame(i = seq_len(n), li = rep(li_of_var[j], n),
-               value = as.numeric(data[[num_vars[j]]]), stringsAsFactors = FALSE)
-  })
-  long <- do.call(rbind, parts)
-  cell <- merge(long, col_rec, by = "i", sort = FALSE)
-  cell$rk <- rk[cell$i]
-  cell <- cell[!is.na(cell$rk), , drop = FALSE]
-  cell$ci <- match(cell$ord, col_slots$ORD)
-  cell <- cell[!is.na(cell$ci), , drop = FALSE]
+  # ---- 1. column slots of every record -----------------------------------
+  ci_all <- match(col_rec$ord, col_slots$ORD)
+  ok_c <- !is.na(ci_all)
+  rec <- col_rec$i[ok_c]
+  ci <- ci_all[ok_c]
+  rk_c <- rk[rec]
+  ok_r <- !is.na(rk_c)
+  rec <- rec[ok_r]
+  ci <- ci[ok_r]
+  rk_c <- rk_c[ok_r]
 
-  # one bin per (column group, variable, row block)
-  key <- ((cell$rk - 1) * L + (cell$li - 1)) * C + cell$ci
-  splt <- split(cell$value, key)
-  stats <- lapply(splt, desp_stats_one)
-  keys <- as.numeric(names(splt))
+  # ---- 2. one cell key and value per (variable, record, column) ----------
+  key <- unlist(lapply(seq_along(num_vars), function(j) {
+    ((rk_c - 1) * L + (li_of_var[j] - 1)) * C + ci
+  }), use.names = FALSE)
+  value <- unlist(lapply(seq_along(num_vars), function(j) {
+    as.numeric(data[[num_vars[j]]])[rec]
+  }), use.names = FALSE)
 
-  n_arr <- desp_stat_array("NOBS", stats, keys, R, L, C)
-  stat_names <- c("NMISS", "MIN", "MAX", "MEAN", "P25", "P50", "P75",
+  # ---- 3. statistics per occupied cell -----------------------------------
+  splt <- split(value, as.integer(key))
+  stat_names <- c("NOBS", "NMISS", "MIN", "MAX", "MEAN", "P25", "P50", "P75",
                   "QRANGE", "STD", "STERR", "CV")
-  stat_list <- lapply(stat_names, function(st) {
-    desp_stat_array(st, stats, keys, R, L, C)
-  })
-  names(stat_list) <- stat_names
+  stat_mat <- vapply(splt, desp_stats_one, numeric(length(stat_names)))
+  rownames(stat_mat) <- stat_names
+  keys <- as.integer(names(splt))
+
+  # ---- 4. scatter every statistic into a C x L x R array -----------------
+  fill <- function(stat) {
+    a <- rep(NA_real_, R * L * C)
+    a[keys] <- stat_mat[stat, ]
+    array(a, dim = c(C, L, R))
+  }
+  n_arr <- fill("NOBS")
+  other_stats <- setdiff(stat_names, "NOBS")
+  stat_list <- lapply(other_stats, fill)
+  names(stat_list) <- other_stats
   # cells that do not exist in the data are reported as 0 observations
   n_arr[is.na(n_arr)] <- 0
   stat_list$NMISS[is.na(stat_list$NMISS)] <- 0
@@ -253,29 +257,41 @@ means <- function(InDs, OutDs = NULL, VarLists, VarOrder = NULL, VarLabels = NUL
   # ---- 5. assemble the wide result --------------------------------------
   row_idx <- rep(seq_len(R), each = L)
   li_idx <- rep(seq_len(L), times = R)
+  nrows <- R * L
+  lstvar_ord <- lst_slots$ORD[li_idx]
+  lstvar_label <- lst_slots$LABEL[li_idx]
+  # per column: the raw count vector and per-statistic digit vectors; none of
+  # them depend on the style
+  nvec_col <- lapply(seq_len(C), function(ci) as.vector(n_arr[ci, , ]))
+  dec_rep <- lapply(dec_stat, rep, times = R)
+  other_stats <- setdiff(names(stat_list), "NMISS")
+  has_nobs <- vapply(style, function(s) grepl("NOBS", s$key, fixed = TRUE), logical(1))
+  has_nmiss <- vapply(style, function(s) grepl("NMISS", s$key, fixed = TRUE), logical(1))
+
   blocks <- vector("list", length(style))
   for (s in seq_along(style)) {
     tpl <- style[[s]]$key
     if (!nzchar(tpl)) tpl <- "-"
-    cells <- matrix(NA_character_, nrow = R * L, ncol = C)
+    cells <- matrix(NA_character_, nrow = nrows, ncol = C)
     for (ci in seq_len(C)) {
-      x <- rep(tpl, R * L)
-      values <- list(NOBS = desp_fmt_int(as.vector(n_arr[ci, , ])))
+      nvec <- nvec_col[[ci]]
+      x <- rep(tpl, nrows)
+      values <- list(NOBS = desp_fmt_int(nvec))
       # NMISS is a count like NOBS and is always shown as a plain integer,
       # regardless of the decimal precision of the raw data
-      if (grepl("NMISS", tpl, fixed = TRUE)) {
+      if (has_nmiss[s]) {
         values$NMISS <- desp_fmt_int(as.vector(stat_list$NMISS[ci, , ]))
       }
       # only fill the statistics whose keyword occurs in this template
-      for (stat in setdiff(names(stat_list), "NMISS")) {
+      for (stat in other_stats) {
         if (!grepl(stat, tpl, fixed = TRUE)) next
         values[[stat]] <- desp_fmt_fixed(as.vector(stat_list[[stat]][ci, , ]),
-                                         rep(dec_stat[[stat]], times = R))
+                                         dec_rep[[stat]])
       }
       for (k in names(values)) x <- desp_fill_vec(x, k, values[[k]])
       # without a NOBS keyword in the template, empty cells show "-"
-      if (!grepl("NOBS", tpl, fixed = TRUE)) {
-        zero <- as.vector(n_arr[ci, , ]) == 0
+      if (!has_nobs[s]) {
+        zero <- nvec == 0
         x[!is.na(zero) & zero] <- "-"
       }
       cells[, ci] <- x
@@ -284,10 +300,10 @@ means <- function(InDs, OutDs = NULL, VarLists, VarOrder = NULL, VarLabels = NUL
     block <- data.frame(
       .rk = row_idx,
       .li = li_idx,
-      LSTVAR_ORD = lst_slots$ORD[li_idx],
-      LSTVAR_LABEL = lst_slots$LABEL[li_idx],
-      ROW = s,
-      ROWLABEL = trimws(style[[s]]$text),
+      LSTVAR_ORD = lstvar_ord,
+      LSTVAR_LABEL = lstvar_label,
+      ROW = rep(s, nrows),
+      ROWLABEL = rep(trimws(style[[s]]$text), nrows),
       stringsAsFactors = FALSE
     )
     colnames(cells) <- paste0("COL", seq_len(C))

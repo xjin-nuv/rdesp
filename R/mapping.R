@@ -260,66 +260,133 @@ desp_row_block <- function(data, role) {
 # ---- record level expansion -----------------------------------------------
 
 # Record level expansion for the VarLists variables: one row per
-# (record, variable, level-slot).
+# (record, variable, level-slot).  Built from plain integer vectors and
+# wrapped in a data frame once (no rbind of per-variable frames).
 desp_lst_records <- function(data, role, miss, total) {
-  n <- nrow(data)
   if (!length(role$vars)) return(NULL)
+  n <- nrow(data)
+  idx <- seq_len(n)
   parts <- lapply(seq_along(role$vars), function(j) {
     o <- desp_ord_of(data[[role$vars[j]]], role$tab[[j]])
     ord <- role$base[j] + o
     if (miss) ord[is.na(o)] <- role$base[j] + 888
-    out <- data.frame(i = seq_len(n), ord = ord)
-    if (total) out <- rbind(out, data.frame(i = seq_len(n), ord = rep(role$base[j] + 999, n)))
-    out
+    keep <- !is.na(ord)
+    i <- idx[keep]
+    ord <- ord[keep]
+    if (total) {
+      i <- c(i, idx)
+      ord <- c(ord, rep(role$base[j] + 999, n))
+    }
+    list(i = i, ord = ord)
   })
-  out <- do.call(rbind, parts)
-  out[!is.na(out$ord), , drop = FALSE]
+  data.frame(i = unlist(lapply(parts, `[[`, "i"), use.names = FALSE),
+             ord = unlist(lapply(parts, `[[`, "ord"), use.names = FALSE))
 }
 
 # Record level expansion for the ColVars variables.  With more than one
 # ColVars variable a summary Total column (ORD 299999) is appended.
 desp_col_records <- function(data, role, miss, total) {
   n <- nrow(data)
+  idx <- seq_len(n)
   if (!length(role$vars)) {
     # no ColVars: every record belongs to the single ORD 1 (Total) column
-    return(data.frame(i = seq_len(n), ord = rep(1, n)))
+    return(data.frame(i = idx, ord = rep(1, n)))
   }
   parts <- lapply(seq_along(role$vars), function(j) {
     o <- desp_ord_of(data[[role$vars[j]]], role$tab[[j]])
     ord <- role$base[j] + o
     if (miss) ord[is.na(o)] <- role$base[j] + 888
-    out <- data.frame(i = seq_len(n), ord = ord)
-    if (total) out <- rbind(out, data.frame(i = seq_len(n), ord = rep(role$base[j] + 999, n)))
-    out
+    keep <- !is.na(ord)
+    i <- idx[keep]
+    ord <- ord[keep]
+    if (total) {
+      i <- c(i, idx)
+      ord <- c(ord, rep(role$base[j] + 999, n))
+    }
+    list(i = i, ord = ord)
   })
-  out <- do.call(rbind, parts)
   if (length(role$vars) > 1L) {
-    out <- rbind(out, data.frame(i = seq_len(n), ord = rep(299999, n)))
+    parts[[length(parts) + 1L]] <- list(i = idx, ord = rep(299999, n))
   }
-  out[!is.na(out$ord), , drop = FALSE]
+  data.frame(i = unlist(lapply(parts, `[[`, "i"), use.names = FALSE),
+             ord = unlist(lapply(parts, `[[`, "ord"), use.names = FALSE))
 }
 
 # ---- cell counting --------------------------------------------------------
 
+# Dense group ids of rows defined by several equal-length code vectors.
+# Rows with equal values in every component share an id; ids are numbered in
+# order of first appearance (the same order unique(paste(...)) produces) and
+# `first` holds the first row position of every group.  Radix ordering of the
+# numeric code vectors is much faster than building and hashing string keys.
+desp_group_id <- function(comps) {
+  n <- length(comps[[1L]])
+  if (!n) return(list(id = integer(0), first = integer(0)))
+  o <- if (length(comps) == 1L) {
+    order(comps[[1L]], method = "radix")
+  } else {
+    do.call(order, c(comps, list(method = "radix")))
+  }
+  new_group <- rep(FALSE, n)
+  new_group[1L] <- TRUE
+  if (n > 1L) {
+    for (v in comps) {
+      sv <- v[o]
+      d <- sv[-1L] != sv[-n]
+      if (anyNA(d)) {
+        # NA equals NA here (they form one group), NA differs from values
+        na_a <- is.na(sv[-1L])
+        na_b <- is.na(sv[-n])
+        d[is.na(d)] <- na_a[is.na(d)] != na_b[is.na(d)]
+      }
+      new_group[-1L] <- new_group[-1L] | d
+    }
+  }
+  starts <- which(new_group)
+  first_sorted <- o[starts]
+  by_first <- order(first_sorted)
+  remap <- integer(length(starts))
+  remap[by_first] <- seq_along(starts)
+  id <- integer(n)
+  id[o] <- remap[cumsum(new_group)]
+  list(id = id, first = first_sorted[by_first])
+}
+
+# All matching (x, y) row pairs of two record-indexed tables, joined on the
+# record number.  Both indices are integer record ids in 1..n; the join is a
+# linear counting-sort expansion instead of merge(by = "i"), which is much
+# faster and keeps column names untouched.
+desp_record_pairs <- function(x_i, y_i, n) {
+  if (!length(x_i) || !length(y_i)) {
+    return(list(x = integer(0), y = integer(0)))
+  }
+  oy <- order(y_i, method = "radix")
+  cnt <- tabulate(y_i, nbins = n)
+  end <- cumsum(cnt)
+  start <- end - cnt + 1L
+  k <- cnt[x_i]
+  keep <- k > 0L
+  x_rows <- which(keep)
+  list(x = rep(x_rows, k[keep]),
+       y = oy[sequence(k[keep]) + rep(start[x_i[keep]] - 1L, k[keep])])
+}
+
 # Count records per (row combination, VarList slot, ColVar slot).
 #   lst_rec / col_rec : data frames with columns i (record) and ord
 #   rk                : row combination index of every record (1..R)
-# Returns a list with the C x L x R count array `n` and the expanded cells.
+# Returns the C x L x R count array.
 desp_count_array <- function(lst_rec, col_rec, rk, lst_slots, col_slots, R) {
-  # join the record's VarList slots with its ColVar slots
-  cell <- merge(lst_rec, col_rec, by = "i", sort = FALSE)
-  cell$rk <- rk[cell$i]
-  cell <- cell[!is.na(cell$rk), , drop = FALSE]
-  li <- match(cell$ord.x, lst_slots$ORD)
-  ci <- match(cell$ord.y, col_slots$ORD)
-  keep <- !is.na(li) & !is.na(ci)
-  cell <- cell[keep, , drop = FALSE]
-  li <- li[keep]
-  ci <- ci[keep]
   L <- nrow(lst_slots)
   C <- nrow(col_slots)
+  li <- match(lst_rec$ord, lst_slots$ORD)
+  ci <- match(col_rec$ord, col_slots$ORD)
+  ok_l <- !is.na(li)
+  ok_c <- !is.na(ci)
+  pairs <- desp_record_pairs(lst_rec$i[ok_l], col_rec$i[ok_c], length(rk))
+  r <- rk[lst_rec$i[ok_l][pairs$x]]
+  keep <- !is.na(r)
   # flatten (row block, level, column) into one integer bin and tabulate
-  key <- ((cell$rk - 1) * L + (li - 1)) * C + ci
-  arr <- array(tabulate(key, nbins = R * L * C), dim = c(C, L, R))
-  list(n = arr, cell = cell, li = li, ci = ci)
+  key <- as.integer(((r[keep] - 1) * L + (li[ok_l][pairs$x][keep] - 1)) * C +
+                      ci[ok_c][pairs$y][keep])
+  array(tabulate(key, nbins = R * L * C), dim = c(C, L, R))
 }

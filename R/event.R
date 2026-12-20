@@ -99,21 +99,30 @@ desp_event_dedup <- function(base, data, subj, ev_ord, srt_ord, C,
   excl <- ExcludeRankVarValues
   is_excl <- if (is.null(excl)) is.na(rv) else !is.na(rv_key) & rv_key %in% as.character(excl)
   # non-numeric RankVar: order by first appearance of the value
-  rank_val <- if (is.numeric(rv)) rv else as.numeric(factor(rv_key, levels = unique(rv_key)))
+  rank_val <- if (is.numeric(rv)) rv else match(rv_key, unique(rv_key))
   rank_val[is.na(rank_val)] <- -Inf
 
   # duplicates are identified within one subject and one hierarchy/sort path
-  dedup_key <- do.call(paste, c(list(base$rk, base$ci, subj[base$i]),
-                                ev_ord_at(ev_ord, base$i),
-                                srt_ord_at(srt_ord, base$i), sep = "\r"))
-  ord <- order(dedup_key, if (rank_order == "DESCENDING") -rank_val[base$i] else rank_val[base$i])
+  i <- base$i
+  subj_code <- match(subj, unique(subj))
+  subj_code[is.na(subj_code)] <- 0L
+  same_srt <- identical(srt_ord, ev_ord)
+  comps <- c(list(base$rk, base$ci, subj_code[i]),
+             lapply(ev_ord, `[`, i),
+             if (same_srt) list() else lapply(srt_ord, `[`, i))
+  grp <- desp_group_id(comps)
+  gid <- grp$id
+  rv_rank <- rank_val[i]
+  if (rank_order == "DESCENDING") rv_rank <- -rv_rank
+  ord <- order(gid, rv_rank, method = "radix")
   keep <- rep(TRUE, nrow(base))
-  keep[ord] <- !duplicated(dedup_key[ord])
-  keep[is_excl[base$i]] <- TRUE
+  keep[ord] <- !duplicated(gid[ord])
+  keep[is_excl[i]] <- TRUE
   if (desp_yn(Debug, "Debug")) {
-    desp_note("[rdesp] dedup: rows=", nrow(base), " keys=", length(unique(dedup_key)),
+    desp_note("[rdesp] dedup: rows=", nrow(base), " keys=",
+              if (length(gid)) max(gid) else 0L,
               " kept=", sum(keep), " cols=", C,
-              " subj=", paste(utils::head(unique(subj[base$i]), 8), collapse = ","))
+              " subj=", paste(utils::head(unique(subj[i]), 8), collapse = ","))
   }
   base[keep, , drop = FALSE]
 }
@@ -129,36 +138,57 @@ desp_event_levels <- function(base, subj, C, K, any_row, ev_ord, srt_ord,
   if (!nrow(base)) return(list())
   levels_res <- vector("list", K + 1L)
   from <- if (any_row) 0L else 1L
+
+  # Subset the per-record code vectors once; deeper levels are appended to
+  # the grouping components as the loop walks down the hierarchy.
+  i <- base$i
+  ev_at <- lapply(ev_ord, `[`, i)
+  srt_at <- lapply(srt_ord, `[`, i)
+  same_srt <- identical(srt_ord, ev_ord)
+  dec_at <- lapply(ev_dec, `[`, i)
+  val_at <- lapply(ev_val, `[`, i)
+  subj_base <- match(subj[i], unique(subj))
+  subj_base[is.na(subj_base)] <- 0L
+  comps <- list(base$rk)
+
   for (k in from:K) {
     # grouping key: row block + hierarchy codes 1..k + sort codes 1..k
-    parts <- list(base$rk)
-    if (k > 0L) for (j in seq_len(k)) parts <- c(parts, list(ev_ord[[j]][base$i]))
-    if (k > 0L) for (j in seq_len(k)) parts <- c(parts, list(srt_ord[[j]][base$i]))
-    key0 <- do.call(paste, c(parts, sep = "\r"))
-    ukey <- unique(key0)
-    gi <- match(key0, ukey)
-    nb <- length(ukey) * C
+    if (k > 0L) {
+      comps <- c(comps, list(ev_at[[k]]))
+      if (!same_srt) comps <- c(comps, list(srt_at[[k]]))
+    }
+    grp <- desp_group_id(comps)
+    gi <- grp$id
+    first <- grp$first
+    ng <- length(first)
+    nb <- ng * C
 
     # E: all records; N: first record per (group, column, subject)
-    e_arr <- array(tabulate((gi - 1L) * C + base$ci, nbins = nb), dim = c(C, length(ukey)))
-    d2 <- !duplicated(cbind(gi, base$ci, subj[base$i]))
-    n_arr <- array(tabulate((gi[d2] - 1L) * C + base$ci[d2], nbins = nb),
-                   dim = c(C, length(ukey)))
+    e_arr <- array(tabulate((gi - 1L) * C + base$ci, nbins = nb), dim = c(C, ng))
+    o <- order(gi, base$ci, subj_base, method = "radix")
+    sg <- gi[o]
+    sc <- base$ci[o]
+    ss <- subj_base[o]
+    new_subj <- c(TRUE, if (length(o) > 1L) {
+      (sg[-1L] != sg[-length(sg)]) | (sc[-1L] != sc[-length(sc)]) |
+        (ss[-1L] != ss[-length(ss)])
+    } else logical(0))
+    n_arr <- array(tabulate((sg[new_subj] - 1L) * C + sc[new_subj], nbins = nb),
+                   dim = c(C, ng))
 
-    first <- match(ukey, key0)
     label <- if (k == 0L) {
-      rep(AnyRowTxt, length(ukey))
+      rep(AnyRowTxt, ng)
     } else {
-      paste0(strrep(" ", (k - 1L) * indent), ev_dec[[k]][base$i[first]])
+      paste0(strrep(" ", (k - 1L) * indent), dec_at[[k]][first])
     }
     # ORD / sort codes of all K variables; absent deeper levels are NA
     ords <- lapply(seq_len(K), function(j) {
-      if (j <= k) ev_ord[[j]][base$i[first]] else rep(NA_real_, length(ukey))
+      if (j <= k) ev_at[[j]][first] else rep(NA_real_, ng)
     })
     sorts <- lapply(seq_len(K), function(j) {
-      if (j <= k) srt_ord[[j]][base$i[first]] else rep(NA_real_, length(ukey))
+      if (j <= k) srt_at[[j]][first] else rep(NA_real_, ng)
     })
-    uncode <- if (k == 0L) rep(FALSE, length(ukey)) else ev_val[[k]][base$i[first]] == uncode_str
+    uncode <- if (k == 0L) rep(FALSE, ng) else val_at[[k]][first] == uncode_str
     levels_res[[k + 1L]] <- list(rk = base$rk[first], level = k, label = label,
                                  N = n_arr, E = e_arr, ords = ords, sorts = sorts,
                                  uncode = uncode)
@@ -234,15 +264,15 @@ desp_event_order <- function(rows, Nmat, Emat, keys, col_slots, C, K, uncode_pos
              if (uncode_pos == "BOTTOM") 1 else -1,
              ifelse(rows$level < j, -Inf, 0))
     if (length(keys)) {
+      # count of the level-j row that is an ancestor of each row
+      lvl_j <- rows$level == j
+      hit <- rows$level >= j
+      path <- path_of(j)
       for (ki in seq_along(keys)) {
         cnt <- if (grepl("^EVENT", keys[ki])) Emat[sort_ci[ki], ] else Nmat[sort_ci[ki], ]
         vals <- rep(Inf, nrow(rows))
-        lvl_j <- rows$level == j
         if (any(lvl_j)) {
-          # count of the level-j row that is an ancestor of each row
-          path <- path_of(j)
           map <- stats::setNames(cnt[lvl_j], path[lvl_j])
-          hit <- rows$level >= j
           v <- unname(map[path])
           v[is.na(v)] <- Inf
           vals[hit] <- v[hit]
@@ -405,9 +435,11 @@ event <- function(InDs, OutDs = NULL, VarLists, SortLists = NULL,
   }
 
   # one row per (record, column slot) with the record's row block and column
-  base <- merge(data.frame(i = seq_len(n), rk = rk), col_rec, by = "i", sort = FALSE)
-  base$ci <- match(base$ord, col_slots$ORD)
-  base <- base[!is.na(base$rk) & !is.na(base$ci), , drop = FALSE]
+  base_i <- col_rec$i
+  base_rk <- rk[base_i]
+  ci <- match(col_rec$ord, col_slots$ORD)
+  keep <- !is.na(base_rk) & !is.na(ci)
+  base <- data.frame(i = base_i[keep], rk = base_rk[keep], ci = ci[keep])
 
   # ---- 6. RankVar de-duplication -----------------------------------------
   base <- desp_event_dedup(base, data, subj, ev_ord, srt_ord, C,
@@ -448,20 +480,24 @@ event <- function(InDs, OutDs = NULL, VarLists, SortLists = NULL,
 
   # ---- 10. assemble the wide result --------------------------------------
   nr <- nrow(rows)
+  # NOBS / EVENT / PCT of each column do not depend on the style
+  col_values <- lapply(seq_len(C), function(ci) {
+    list(values = list(NOBS = desp_fmt_int(Nmat[ci, ]),
+                       EVENT = desp_fmt_int(Emat[ci, ]),
+                       PCT = desp_fmt_pct(pct_mat[ci, ], pct_style)),
+         miss = is.na(pct_mat[ci, ]))
+  })
   blocks <- vector("list", length(style))
   for (s in seq_along(style)) {
     tpl <- style[[s]]$key
     if (!nzchar(tpl)) tpl <- "-"
     cells <- matrix(NA_character_, nrow = nr, ncol = C)
     for (ci in seq_len(C)) {
+      cv <- col_values[[ci]]
       x <- rep(tpl, nr)
-      values <- list(NOBS = desp_fmt_int(Nmat[ci, ]),
-                     EVENT = desp_fmt_int(Emat[ci, ]),
-                     PCT = desp_fmt_pct(pct_mat[ci, ], pct_style))
-      for (k in names(values)) x <- desp_fill_vec(x, k, values[[k]])
+      for (k in names(cv$values)) x <- desp_fill_vec(x, k, cv$values[[k]])
       # no denominator: show 0 rather than "0 (NA)"
-      zero <- is.na(pct_mat[ci, ])
-      x[zero] <- "0"
+      x[cv$miss] <- "0"
       cells[, ci] <- x
     }
     block <- data.frame(.row = seq_len(nr), ROW = rep(s, nr),
@@ -487,14 +523,8 @@ event <- function(InDs, OutDs = NULL, VarLists, SortLists = NULL,
   rownames(out) <- NULL
 
   # ---- 11. attributes and OutDs ------------------------------------------
-  attr(out, "column.info") <- desp_column_info(
-    col_slots,
-    apply(den_mat, 1, function(z) if (all(is.na(z))) NA_integer_ else max(z, na.rm = TRUE))
-  )
+  attr(out, "column.info") <- desp_column_info(col_slots, desp_den_max(den_mat))
   attr(out, "row.style") <- vapply(style, function(s) s$text, character(1))
   attr(out, "pct.style") <- pct_style
   desp_store_output(out, OutDs, env)
 }
-
-ev_ord_at <- function(lst, i) lapply(lst, function(z) z[i])
-srt_ord_at <- function(lst, i) lapply(lst, function(z) z[i])

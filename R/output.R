@@ -24,14 +24,13 @@ desp_fill_vec <- function(x, key, values) {
 
 # Counts (C x L x R) -> percentages per column, dividing every cell by the
 # denominator of its row block; NA or zero denominators give NA.
+# Vectorised: the denominator for (ci, li, r) is den_mat[ci, r], so every
+# column of den_mat is repeated L times along the level dimension.
 desp_pct_array <- function(n_arr, den_mat, L, C) {
-  pct_arr <- array(NA_real_, dim = dim(n_arr))
-  for (ci in seq_len(C)) {
-    d <- den_mat[ci, ]
-    x <- as.vector(n_arr[ci, , ]) * 100 / rep(d, each = L)
-    x[is.na(rep(d, each = L)) | rep(d, each = L) == 0] <- NA_real_
-    pct_arr[ci, , ] <- x
-  }
+  den <- array(den_mat[, rep(seq_len(ncol(den_mat)), each = L), drop = FALSE],
+               dim = dim(n_arr))
+  pct_arr <- n_arr * 100 / den
+  pct_arr[is.na(den) | den == 0] <- NA_real_
   pct_arr
 }
 
@@ -55,13 +54,11 @@ desp_denominator <- function(DenDs, DenRowVars, DenColVars, VarFmts, flags, grid
     desp_slot_table(den_role$col, flags$miss_col, flags$tot_col)
   )
   den_rec <- desp_col_records(DenDs, den_role$col, flags$miss_col, flags$tot_col)
-  cell <- merge(data.frame(i = seq_len(nrow(DenDs)), rk = den_rk), den_rec,
-                by = "i", sort = FALSE)
-  cell <- cell[!is.na(cell$rk), , drop = FALSE]
-  ci <- match(cell$ord, den_slots$ORD)
-  keep <- !is.na(ci)
   Cn <- nrow(den_slots)
-  counts <- tabulate((cell$rk[keep] - 1) * Cn + ci[keep], nbins = R * Cn)
+  ci <- match(den_rec$ord, den_slots$ORD)
+  rk <- den_rk[den_rec$i]
+  keep <- !is.na(ci) & !is.na(rk)
+  counts <- tabulate(as.integer((rk[keep] - 1) * Cn + ci[keep]), nbins = R * Cn)
   den_arr <- array(counts, dim = c(Cn, R))
 
   # ---- 3. align denominator columns with the numerator columns -----------
@@ -105,6 +102,15 @@ desp_store_output <- function(out, OutDs, env) {
   out
 }
 
+# Highest non-missing denominator of every column (the N reported in
+# column.info); columns without a denominator report NA.
+desp_den_max <- function(den_mat) {
+  vapply(seq_len(nrow(den_mat)), function(ci) {
+    v <- den_mat[ci, ]
+    if (all(is.na(v))) NA_real_ else max(v, na.rm = TRUE)
+  }, numeric(1))
+}
+
 # Assemble the wide result data frame shared by ratio() and event().
 # Layout: one block of rows per StatStyle row (ROW), inside each block one row
 # per VarLists level (.li) and row block (.rk); each column group becomes a
@@ -116,48 +122,61 @@ desp_build_output <- function(n_arr, pct_arr, e_arr, style, R, L, C,
   row_idx <- rep(seq_len(R), each = L)
   li_idx <- rep(seq_len(L), times = R)
   nrows <- R * L
+  lstvar_ord <- lst_slots$ORD[li_idx]
+  lstvar_label <- lst_slots$LABEL[li_idx]
+  lstvar_decode <- lst_slots$DECODE[li_idx]
 
-  # ---- 1. fill every style block with text ------------------------------
+  # ---- 1. format the values of every column once -------------------------
+  # NOBS / EVENT / PCT and the percentage vector do not depend on the style,
+  # so they are computed per column before the style loop.
+  col_values <- lapply(seq_len(C), function(ci) {
+    pvec <- if (is.null(pct_arr)) {
+      rep(NA_real_, nrows)
+    } else {
+      as.vector(pct_arr[ci, , ])
+    }
+    values <- list(NOBS = desp_fmt_int(as.vector(n_arr[ci, , ])))
+    if (!is.null(e_arr)) {
+      values$EVENT <- desp_fmt_int(as.vector(e_arr[ci, , ]))
+    }
+    values$PCT <- desp_fmt_pct(pvec, pct_style)
+    list(values = values, pct = pvec)
+  })
+
+  # ---- 2. fill every style block with text -------------------------------
   blocks <- vector("list", length(style))
   for (s in seq_along(style)) {
     tpl <- style[[s]]$key
     if (!nzchar(tpl)) tpl <- "-"
     cells <- matrix(NA_character_, nrow = nrows, ncol = C)
     for (ci in seq_len(C)) {
-      nvec <- as.vector(n_arr[ci, , ])
-      pvec <- if (is.null(pct_arr)) rep(NA_real_, nrows) else as.vector(pct_arr[ci, , ])
+      cv <- col_values[[ci]]
       x <- rep(tpl, nrows)
-      # Replace only the statistics present in the template.  The order
-      # (longest keys) is handled by desp_fill_vec / the template itself;
-      # PCT is filled after NOBS/EVENT so "(%)" tokens never clash.
-      values <- list(NOBS = desp_fmt_int(nvec))
-      if (!is.null(e_arr)) values$EVENT <- desp_fmt_int(as.vector(e_arr[ci, , ]))
-      values$PCT <- desp_fmt_pct(pvec, pct_style)
-      for (k in names(values)) x <- desp_fill_vec(x, k, values[[k]])
+      # Replace only the statistics present in the template.  PCT is filled
+      # after NOBS/EVENT so "(%)" tokens never clash.
+      for (k in names(cv$values)) x <- desp_fill_vec(x, k, cv$values[[k]])
       # Missing denominator: ratio keeps just the count without "(%)",
       # event shows 0.
-      miss <- is.na(pvec)
+      miss <- is.na(cv$pct)
       if (any(miss)) {
-        y <- x[miss]
         if (kind == "event") {
-          y <- rep("0", length(y))
+          x[miss] <- "0"
         } else {
-          y <- gsub("[[:space:]]*\\(\\)", "", y)
-          y <- gsub("[[:space:]]+", " ", trimws(y))
+          y <- gsub("[[:space:]]*\\(\\)", "", x[miss])
+          x[miss] <- gsub("[[:space:]]+", " ", trimws(y))
         }
-        x[miss] <- y
       }
       cells[, ci] <- x
     }
 
-    # ---- 2. block skeleton: row block, level and style row ---------------
+    # ---- 3. block skeleton: row block, level and style row ---------------
     # rep() keeps the frame valid when there are no rows (0-row input).
     block <- data.frame(
       .rk = row_idx,
       .li = li_idx,
-      LSTVAR_ORD = lst_slots$ORD[li_idx],
-      LSTVAR_LABEL = lst_slots$LABEL[li_idx],
-      LSTVAR_DECODE = lst_slots$DECODE[li_idx],
+      LSTVAR_ORD = lstvar_ord,
+      LSTVAR_LABEL = lstvar_label,
+      LSTVAR_DECODE = lstvar_decode,
       ROW = rep(s, nrows),
       ROWLABEL = rep(trimws(style[[s]]$text), nrows),
       stringsAsFactors = FALSE
@@ -193,10 +212,7 @@ desp_build_output <- function(n_arr, pct_arr, e_arr, style, R, L, C,
              drop = FALSE]
 
   # ---- 4. attributes and OutDs ------------------------------------------
-  attr(out, "column.info") <- desp_column_info(
-    col_slots,
-    apply(den_mat, 1, function(z) if (all(is.na(z))) NA_integer_ else max(z, na.rm = TRUE))
-  )
+  attr(out, "column.info") <- desp_column_info(col_slots, desp_den_max(den_mat))
   attr(out, "row.style") <- vapply(style, function(s) s$text, character(1))
   attr(out, "pct.style") <- pct_style
   desp_store_output(out, OutDs, env)
