@@ -114,7 +114,7 @@ event(adae,
       SortLists = "SOC PT | freqo",      # sort descending by total-column subject count
       ColVars   = "TRT01PN",
       VarFmts   = "SOC:SOCF|PT:PTF|TRT01PN:TRTN",
-      RankVar   = "AESEV",               # keep only the highest severity per event
+      RankVar   = "AESEV",               # subject counts keep the highest severity record
       DenDs     = adsl, DenColVars = "TRT01PN",
       RowStyle  = "event")               # two rows: n (%) / event
 ```
@@ -123,10 +123,13 @@ event(adae,
   their data values directly as levels and labels, while a mapping (when given) supplies the
   decode text and order. `ColVars` / `RowVars` are still required in `VarFmts`.
 - `NodupVars` determines how "subject count" counts unique values (defaults to `USUBJID`).
-- `RankVar` de-duplication is applied per hierarchy level (SOC then SOC+PT, etc.). When
-  `RankVar` is also one of `RowVars` (e.g. `RowVars = "Grade", RankVar = "Grade"`), it is
-  omitted from the de-duplication row key: records of a subject are de-duplicated across
-  grades and the selected record is reported only in its own grade block.
+- `RankVar` de-duplication matches SAS `%event`: the subject count N comes from de-duplicated
+  records (per hierarchy/sort prefix, one record per subject ranked by `RankVarOrder` on the
+  `RankVar` format ORD), while the event count E still counts every record. When `RankVar` is
+  also one of `RowVars` (e.g. `RowVars = "Grade", RankVar = "Grade"`), it is omitted from the
+  de-duplication row key: subject counts are de-duplicated across grades and reported in the
+  selected grade block, while E counts all records in every grade block. `ExcludeRankVarValues`
+  rows are de-duplicated separately per excluded value (SAS `__exclude_rank_value_ndp`).
 - `SortLists` supports the keywords `FREQ` / `FREQO` / `FREQ1..9` / `EVENT..`, where `O` denotes the total column.
 - `IndentSpace`, `UncodePosition` (whether the "Not coded" row goes first or last), and
   `IncAnyRow` / `AnyRowTxt` map one-to-one to the SAS parameters of the same name.

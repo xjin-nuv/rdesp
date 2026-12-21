@@ -64,9 +64,10 @@ test_that("RankVar in RowVars de-duplicates across RowVars levels", {
 
   expect_equal(r$AESEV_DECODE,
                rep(c("MILD", "MODERATE", "SEVERE"), each = 4))
-  # one subject / one event survives in every grade block
-  expect_equal(r$COL1[r$ROWLABEL == "event"], rep("1", 6))
-  # MILD grade block only has S02 (S01's MILD record was de-duplicated away)
+  # E counts every record, N is de-duplicated per subject across grades:
+  # MILD has 2 events (S01 and S02) but only 1 subject (S02)
+  expect_equal(r$COL1[r$ROWLABEL == "event"],
+               c("2", "2", "1", "1", "1", "1"))
   blood_n <- r$COL1[r$LABEL == "Blood" & r$ROWLABEL == "n (%)"]
   expect_equal(blood_n, c("1 ( 50.0)", "1 (100.0)", "1 (100.0)"))
 })
@@ -87,10 +88,11 @@ test_that("RankVar de-duplication is per hierarchy level when RowVars has it", {
              RowVars = "AESEV", VarFmts = "AESEV:AESEV",
              RowStyle = "event", IncAnyRow = "N")
 
-  # SOC blood: one subject per grade block (S02 MILD, S03 MODERATE, S01 SEVERE)
+  # SOC blood: one subject per grade block (S02 MILD, S03 MODERATE, S01 SEVERE);
+  # E still counts all records in the grade block (MILD has 2 events)
   soc_mild <- r[r$LEVEL == 1 & r$LABEL == "Blood" &
                   r$AESEV_DECODE == "MILD", ]
-  expect_equal(soc_mild$COL1, c("1 ( 50.0)", "1"))
+  expect_equal(soc_mild$COL1, c("1 ( 50.0)", "2"))
   soc_mod <- r[r$LEVEL == 1 & r$LABEL == "Blood" &
                  r$AESEV_DECODE == "MODERATE", ]
   expect_equal(soc_mod$COL1, c("1 ( 50.0)", "1"))
@@ -108,7 +110,7 @@ test_that("RankVar de-duplication is per hierarchy level when RowVars has it", {
   expect_equal(pt_sev$COL1, c("1 (100.0)", "1"))
 })
 
-test_that("RankVar keeps the most severe record of each subject and event", {
+test_that("RankVar keeps the most severe record of each subject; events count all records", {
   use_desp_fixture()
   adae <- desp_test_adae()
   adsl <- desp_test_adsl()
@@ -123,12 +125,13 @@ test_that("RankVar keeps the most severe record of each subject and event", {
   expect_equal(r0$COL1[r0$LABEL == "    Anaemia" & r0$ROWLABEL == "event"], "3")
   expect_equal(r0$COL1[r0$LABEL == "    Rash" & r0$ROWLABEL == "event"], "3")
 
-  # with RankVar (descending) only the highest severity record is counted,
-  # the number of subjects does not change
+  # with RankVar (descending) the number of subjects does not change and
+  # event counts still include every record (SAS __event vs __event_ndp)
   r1 <- call_ev(RankVar = "AESEV")
-  expect_equal(r1$COL1[r1$LABEL == "    Anaemia" & r1$ROWLABEL == "event"], "2")
+  expect_equal(r1$COL1[r1$LABEL == "    Anaemia" & r1$ROWLABEL == "event"], "3")
   expect_equal(r1$COL1[r1$LABEL == "    Anaemia" & r1$ROWLABEL == "n (%)"], "2 ( 50.0)")
-  expect_equal(r1$COL1[r1$LABEL == "    Rash" & r1$ROWLABEL == "event"], "2")
+  expect_equal(r1$COL1[r1$LABEL == "    Rash" & r1$ROWLABEL == "event"], "3")
+  expect_equal(r1$COL1[r1$LABEL == "    Rash" & r1$ROWLABEL == "n (%)"], "2 ( 50.0)")
   expect_equal(r1$COL3[r1$LABEL == "    Rash" & r1$ROWLABEL == "event"], "1")
 })
 
@@ -142,31 +145,35 @@ test_that("ExcludeRankVarValues keeps the excluded values out of the de-duplicat
           RowStyle = "event", IncAnyRow = "N", RankVar = "AESEV", ...)
   }
 
-  # ascending keeps MILD, S03's SEVERE record is dropped -> 2 Rash events
+  # events count every record; subject count comes from de-duplicated rows
   asc <- call_ev(RankVarOrder = "ascending")
-  expect_equal(asc$COL1[asc$LABEL == "    Rash" & asc$ROWLABEL == "event"], "2")
+  expect_equal(asc$COL1[asc$LABEL == "    Rash" & asc$ROWLABEL == "event"], "3")
+  expect_equal(asc$COL1[asc$LABEL == "    Rash" & asc$ROWLABEL == "n (%)"], "2 ( 50.0)")
 
-  # excluding SEVERE from the ranking keeps that record as well -> 3 events,
-  # the number of subjects does not change
+  # excluding SEVERE from the ranking keeps S03's SEVERE record in ndp as well
+  # as the included MILD record, so ndp has 3 rows for the 2 subjects (SAS)
   ex <- call_ev(RankVarOrder = "ascending", ExcludeRankVarValues = "3")
   expect_equal(ex$COL1[ex$LABEL == "    Rash" & ex$ROWLABEL == "event"], "3")
-  expect_equal(ex$COL1[ex$LABEL == "    Rash" & ex$ROWLABEL == "n (%)"], "2 ( 50.0)")
+  expect_equal(ex$COL1[ex$LABEL == "    Rash" & ex$ROWLABEL == "n (%)"], "3 ( 75.0)")
 
-  # several excluded values: MODERATE (2) keeps S01's second Anaemia event and
-  # SEVERE (3) keeps S03's second Rash event -> both terms have 3 events
+  # several excluded values: MODERATE (2) keeps S01's MODERATE row in ndp and
+  # SEVERE (3) keeps S03's SEVERE row
   ex2 <- call_ev(RankVarOrder = "ascending",
                  ExcludeRankVarValues = c("2", "3"))
   expect_equal(ex2$COL1[ex2$LABEL == "    Anaemia" & ex2$ROWLABEL == "event"], "3")
   expect_equal(ex2$COL1[ex2$LABEL == "    Rash" & ex2$ROWLABEL == "event"], "3")
   expect_equal(ex2$COL1[ex2$LABEL == "    Anaemia" & ex2$ROWLABEL == "n (%)"],
-               "2 ( 50.0)")
+               "3 ( 75.0)")
   expect_equal(ex2$COL1[ex2$LABEL == "    Rash" & ex2$ROWLABEL == "n (%)"],
-               "2 ( 50.0)")
+               "3 ( 75.0)")
 
   # excluding only one of the two values only affects its own term
   only2 <- call_ev(RankVarOrder = "ascending", ExcludeRankVarValues = "2")
-  expect_equal(only2$COL1[only2$LABEL == "    Anaemia" & only2$ROWLABEL == "event"], "3")
-  expect_equal(only2$COL1[only2$LABEL == "    Rash" & only2$ROWLABEL == "event"], "2")
+  expect_equal(only2$COL1[only2$LABEL == "    Anaemia" & only2$ROWLABEL == "n (%)"],
+               "3 ( 75.0)")
+  expect_equal(only2$COL1[only2$LABEL == "    Rash" & only2$ROWLABEL == "n (%)"],
+               "2 ( 50.0)")
+  expect_equal(only2$COL1[only2$LABEL == "    Rash" & only2$ROWLABEL == "event"], "3")
 
   # comma / pipe separated strings carry several values as well
   ex3 <- call_ev(RankVarOrder = "ascending", ExcludeRankVarValues = "2|3")

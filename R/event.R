@@ -119,13 +119,13 @@ desp_event_dedup_rk <- function(data, role, rk, RankVar) {
   rep(1L, n)
 }
 
-# RankVar de-duplication context: per-record ranking value (negated for
-# DESCENDING so that smaller is better) and the ExcludeRankVarValues flag.
-# Returns NULL when RankVar is not used (no de-duplication).  Records whose
-# RankVar value is excluded (or NA when no values are excluded) are never
-# removed.
+# RankVar de-duplication context: per-record ranking value (format ORD,
+# negated for DESCENDING so that smaller is better), raw value group and the
+# ExcludeRankVarValues flag.  Returns NULL when RankVar is not used.
+# SAS rankvar_mapping orders by the StatFormat ORD of RankVar; unmapped or
+# missing values sort last (largest key).
 desp_event_rank_info <- function(data, RankVar, rank_order,
-                                 ExcludeRankVarValues) {
+                                 ExcludeRankVarValues, fmts) {
   if (is.null(RankVar) || !length(RankVar) ||
       !nzchar(paste(RankVar, collapse = ""))) {
     return(NULL)
@@ -133,37 +133,60 @@ desp_event_rank_info <- function(data, RankVar, rank_order,
   rv_name <- desp_resolve_vars(data, RankVar, "RankVar")[1L]
   rv <- data[[rv_name]]
   rv_key <- desp_as_key(rv)
-  excl <- desp_exclude_values(ExcludeRankVarValues)
-  is_excl <- if (!length(excl)) is.na(rv) else !is.na(rv_key) & rv_key %in% excl
-  # non-numeric RankVar: order by first appearance of the value
-  rank_val <- if (is.numeric(rv)) rv else match(rv_key, unique(rv_key))
+  fmt <- desp_var_fmt(fmts, rv_name)
+  tab <- if (is.null(fmt)) {
+    desp_level_tab(data, rv_name, NULL, warn = FALSE)
+  } else {
+    desp_level_tab(data, rv_name, fmt)
+  }
+  rank_val <- desp_ord_of(rv, tab)
   rank_val[is.na(rank_val)] <- -Inf
   if (rank_order == "DESCENDING") rank_val <- -rank_val
-  list(value = rank_val, exclude = is_excl)
+  excl <- desp_exclude_values(ExcludeRankVarValues)
+  is_excl <- if (!length(excl)) is.na(rv) else !is.na(rv_key) & rv_key %in% excl
+  list(value = rank_val, exclude = is_excl,
+       group = match(rv_key, unique(rv_key)))
 }
 
-# Keep one record per (row key, column, subject, hierarchy prefix 1..k, sort
-# prefix 1..k) using the RankVar order; excluded records are always kept.
-# `rk_key` and `path` are equal-length numeric code vectors over base rows.
-desp_event_dedup_keep <- function(rk_key, ci, subj_code, path, rank_val,
-                                  is_excl) {
-  grp <- desp_group_id(c(list(rk_key, ci, subj_code), path))
-  gid <- grp$id
-  ord <- order(gid, rank_val, method = "radix")
-  keep <- rep(TRUE, length(gid))
-  keep[ord] <- !duplicated(gid[ord])
-  keep[is_excl] <- TRUE
+# SAS __include_rank_value_ndp: among non-excluded rows keep one record per
+# (row key, column, subject, hierarchy prefix, sort prefix), the one with the
+# best RankVar order value.
+desp_event_include_keep <- function(key_comps, include, rank_val) {
+  keep <- rep(FALSE, length(include))
+  idx <- which(include)
+  if (!length(idx)) return(keep)
+  key <- desp_group_id(lapply(key_comps, `[`, idx))$id
+  ord <- order(key, rank_val[idx], method = "radix")
+  rows <- idx[ord]
+  keep[rows] <- !duplicated(key[ord])
+  keep
+}
+
+# SAS __exclude_rank_value_ndp: excluded rows are de-duplicated per
+# (row key, column, subject, hierarchy prefix, sort prefix, raw RankVar value)
+# so each excluded RankVar value keeps one record.
+desp_event_exclude_keep <- function(key_comps, exclude, rank_group) {
+  keep <- rep(FALSE, length(exclude))
+  idx <- which(exclude)
+  if (!length(idx)) return(keep)
+  comps <- c(lapply(key_comps, `[`, idx), list(rank_group[idx]))
+  key <- desp_group_id(comps)$id
+  keep[idx] <- !duplicated(key)
   keep
 }
 
 # Aggregate counts for every hierarchy level k = 0..K.
 #   k = 0 : overall "at least one event" row (only when any_row is TRUE)
 #   k > 0 : rows of level k, grouped by rk, hierarchy path 1..k and sort path
-# RankVar de-duplication is applied per level on the hierarchy / sort prefix
-# 1..k (SAS event_freq_data uses EventVars up to the current level, and
-# row_ord_ndp_lst without RankVar): so at SOC level a subject's records are
-# de-duplicated by SOC, at PT level by SOC + PT, etc.  When RankVar is NULL
-# every record is counted (N still counts distinct subjects).
+# The SAS %event macro computes the two counts separately for each level:
+#   E (events)  counts every record (__event, no de-duplication);
+#   N (subjects) counts the de-duplicated records (__event_ndp):
+#     - when RankVar is NULL: one record per (row key, prefix path, column,
+#       subject);
+#     - when RankVar is given: de-duplication is done on the hierarchy / sort
+#       prefix 1..k, and the row key is RowVars with RankVar removed (SAS
+#       row_ord_ndp_lst), picking the best RankVar value; excluded RankVar
+#       values keep one record per value and are never ranked away.
 # Each result element holds the C x n_rows matrices N (subjects) and E
 # (events), the row level / label, and the ORD vectors of its rows.
 desp_event_levels <- function(base, subj, C, K, any_row, ev_ord, srt_ord,
@@ -185,75 +208,65 @@ desp_event_levels <- function(base, subj, C, K, any_row, ev_ord, srt_ord,
   subj_base <- match(subj[i], unique(subj))
   subj_base[is.na(subj_base)] <- 0L
   rk_base <- if (is.null(rk_dedup)) base$rk else rk_dedup[i]
-  rk_path <- list()
-  srt_path <- list()
   rank_val <- if (!is.null(rank_info)) rank_info$value[i]
   is_excl <- if (!is.null(rank_info)) rank_info$exclude[i]
+  rank_group <- if (!is.null(rank_info)) rank_info$group[i]
+  path_ev <- list()
+  path_srt <- list()
 
   for (k in from:K) {
     if (k > 0L) {
-      rk_path[[length(rk_path) + 1L]] <- ev_at[[k]]
-      if (!same_srt) srt_path[[length(srt_path) + 1L]] <- srt_at[[k]]
+      path_ev[[length(path_ev) + 1L]] <- ev_at[[k]]
+      if (!same_srt) path_srt[[length(path_srt) + 1L]] <- srt_at[[k]]
     }
-    dedup_path <- c(rk_path, srt_path)
-    if (is.null(rank_info)) {
-      b <- base
-      ev_b <- ev_at
-      srt_b <- srt_at
-      dec_b <- dec_at
-      val_b <- val_at
-      subj_b <- subj_base
-    } else {
-      keep <- desp_event_dedup_keep(rk_base, base$ci, subj_base, dedup_path,
-                                    rank_val, is_excl)
-      if (!any(keep)) {
-        levels_res[[k + 1L]] <- NULL
-        next
-      }
-      b <- base[keep, , drop = FALSE]
-      ev_b <- lapply(ev_at, `[`, keep)
-      srt_b <- lapply(srt_at, `[`, keep)
-      dec_b <- lapply(dec_at, `[`, keep)
-      val_b <- lapply(val_at, `[`, keep)
-      subj_b <- subj_base[keep]
-    }
+    path <- c(path_ev, path_srt)
 
-    # grouping key: row block + hierarchy codes 1..k + sort codes 1..k
-    comps <- c(list(b$rk), if (k > 0L) ev_b[seq_len(k)],
-               if (!same_srt && k > 0L) srt_b[seq_len(k)])
-    grp <- desp_group_id(comps)
+    # output rows always come from all records (groups with E > 0 exist even
+    # if every record was de-duplicated away for N)
+    grp <- desp_group_id(c(list(base$rk), path))
     gi <- grp$id
     first <- grp$first
     ng <- length(first)
     nb <- ng * C
 
-    # E: surviving records; N: first record per (group, column, subject)
-    e_arr <- array(tabulate((gi - 1L) * C + b$ci, nbins = nb), dim = c(C, ng))
-    o <- order(gi, b$ci, subj_b, method = "radix")
-    sg <- gi[o]
-    sc <- b$ci[o]
-    ss <- subj_b[o]
-    new_subj <- c(TRUE, if (length(o) > 1L) {
-      (sg[-1L] != sg[-length(sg)]) | (sc[-1L] != sc[-length(sc)]) |
-        (ss[-1L] != ss[-length(ss)])
-    } else logical(0))
-    n_arr <- array(tabulate((sg[new_subj] - 1L) * C + sc[new_subj], nbins = nb),
-                   dim = c(C, ng))
+    # E: all records in the group
+    e_arr <- array(tabulate((gi - 1L) * C + base$ci, nbins = nb), dim = c(C, ng))
+
+    # N: de-duplicated records
+    if (is.null(rank_info)) {
+      # one record per (group, column, subject)
+      o <- order(gi, base$ci, subj_base, method = "radix")
+      sg <- gi[o]
+      sc <- base$ci[o]
+      ss <- subj_base[o]
+      new_subj <- c(TRUE, if (length(o) > 1L) {
+        (sg[-1L] != sg[-length(sg)]) | (sc[-1L] != sc[-length(sc)]) |
+          (ss[-1L] != ss[-length(ss)])
+      } else logical(0))
+      n_arr <- array(tabulate((sg[new_subj] - 1L) * C + sc[new_subj], nbins = nb),
+                     dim = c(C, ng))
+    } else {
+      key_comps <- c(list(rk_base, base$ci, subj_base), path)
+      keep <- desp_event_include_keep(key_comps, !is_excl, rank_val) |
+        desp_event_exclude_keep(key_comps, is_excl, rank_group)
+      n_arr <- array(tabulate((gi[keep] - 1L) * C + base$ci[keep], nbins = nb),
+                     dim = c(C, ng))
+    }
 
     label <- if (k == 0L) {
       rep(AnyRowTxt, ng)
     } else {
-      paste0(strrep(" ", (k - 1L) * indent), dec_b[[k]][first])
+      paste0(strrep(" ", (k - 1L) * indent), dec_at[[k]][first])
     }
     # ORD / sort codes of all K variables; absent deeper levels are NA
     ords <- lapply(seq_len(K), function(j) {
-      if (j <= k) ev_b[[j]][first] else rep(NA_real_, ng)
+      if (j <= k) ev_at[[j]][first] else rep(NA_real_, ng)
     })
     sorts <- lapply(seq_len(K), function(j) {
-      if (j <= k) srt_b[[j]][first] else rep(NA_real_, ng)
+      if (j <= k) srt_at[[j]][first] else rep(NA_real_, ng)
     })
-    uncode <- if (k == 0L) rep(FALSE, ng) else val_b[[k]][first] == uncode_str
-    levels_res[[k + 1L]] <- list(rk = b$rk[first], level = k, label = label,
+    uncode <- if (k == 0L) rep(FALSE, ng) else val_at[[k]][first] == uncode_str
+    levels_res[[k + 1L]] <- list(rk = base$rk[first], level = k, label = label,
                                  N = n_arr, E = e_arr, ords = ords, sorts = sorts,
                                  uncode = uncode)
   }
@@ -373,16 +386,21 @@ desp_event_order <- function(rows, Nmat, Emat, keys, col_slots, C, K, uncode_pos
 #' @param NodupVars Variable used to count unique subjects (default
 #'   `"USUBJID"`).
 #' @param RankVar Variable used to remove duplicate events, e.g. the toxicity
-#'   grade: only the record with the highest value per subject and event is
-#'   kept. De-duplication is done per hierarchy level; when `RankVar` is also
-#'   one of `RowVars` it is ignored in the de-duplication row key, so records
-#'   across its levels are de-duplicated together and the surviving record is
-#'   reported under its own `RowVars` block (e.g. `RowVars = "Grade"`,
-#'   `RankVar = "Grade"` keeps only the highest grade).
+#'   grade. Follows SAS `%event`: the subject count N comes from de-duplicated
+#'   records (per hierarchy/sort prefix, one record per subject selected by
+#'   `RankVarOrder` on the `RankVar` format ORD), while the event count E still
+#'   counts every record. When `RankVar` is also one of `RowVars`, it is
+#'   omitted from the de-duplication row key (SAS `row_ord_ndp_lst`), so records
+#'   of a subject across its levels are de-duplicated together and the selected
+#'   record is reported under its own `RowVars` block (e.g. `RowVars =
+#'   "Grade"`, `RankVar = "Grade"` assigns each subject to the highest grade
+#'   while E counts all records per grade).
 #' @param RankVarOrder `"descending"` (default) or `"ascending"`.
 #' @param ExcludeRankVarValues `RankVar` values that are not used to remove
 #'   duplicates. Several values may be given as a vector (e.g.
 #'   `c("2", "3")`) or as one comma / pipe separated string (e.g. `"2|3"`).
+#'   As in SAS, excluded rows are de-duplicated separately per excluded value,
+#'   and non-excluded rows are ranked independently of them.
 #' @param IncTotalCol `"Y"`/`"N"`. Add a `Total` column.
 #' @param IncTotalRow Kept for compatibility with the SAS macro; the total row
 #'   of `event()` is driven by `IncAnyRow`.
@@ -517,7 +535,7 @@ event <- function(InDs, OutDs = NULL, VarLists, SortLists = NULL,
   # all grades.
   rk_dedup <- desp_event_dedup_rk(data, roles, rk, RankVar)
   rank_info <- desp_event_rank_info(data, RankVar, rank_order,
-                                    ExcludeRankVarValues)
+                                    ExcludeRankVarValues, fmts)
   if (desp_yn(Debug, "Debug")) {
     desp_note("[rdesp] event(): ", n, " records, ", nrow(base),
               " record-column rows, ", length(unique(subj[base$i])),

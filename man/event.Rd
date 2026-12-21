@@ -49,19 +49,24 @@ refers to the total column.}
 \code{"USUBJID"}).}
 
 \item{RankVar}{Variable used to remove duplicate events, e.g. the toxicity
-grade: only the record with the highest value per subject and event is kept.
-De-duplication is done per hierarchy level; when \code{RankVar} is also one of
-\code{RowVars} it is ignored in the de-duplication row key, so records across
-its levels are de-duplicated together and the surviving record is reported
-under its own \code{RowVars} block (e.g. \code{RowVars = "Grade"},
-\code{RankVar = "Grade"} keeps only the highest grade).}
+grade. Follows SAS \code{\%event}: the subject count N comes from de-duplicated
+records (per hierarchy/sort prefix, one record per subject selected by
+\code{RankVarOrder} on the \code{RankVar} format ORD), while the event count E
+still counts every record. When \code{RankVar} is also one of \code{RowVars},
+it is omitted from the de-duplication row key (SAS
+\code{row_ord_ndp_lst}), so records of a subject across its levels are
+de-duplicated together and the selected record is reported under its own
+\code{RowVars} block (e.g. \code{RowVars = "Grade"}, \code{RankVar = "Grade"}
+assigns each subject to the highest grade while E counts all records per
+grade).}
 
 \item{RankVarOrder}{\code{"descending"} (default) or \code{"ascending"}.}
 
 \item{ExcludeRankVarValues}{\code{RankVar} values that are not used to remove
 duplicates. Several values may be given as a vector (e.g.
 \code{c("2", "3")}) or as one comma / pipe separated string (e.g.
-\code{"2|3"}).}
+\code{"2|3"}). As in SAS, excluded rows are de-duplicated separately per
+excluded value, and non-excluded rows are ranked independently of them.}
 
 \item{ColVars}{Variables used to stratify columns. When left blank a single
 total column is produced.}
