@@ -91,6 +91,28 @@ test_that("ExcludeRankVarValues keeps the excluded values out of the de-duplicat
   ex <- call_ev(RankVarOrder = "ascending", ExcludeRankVarValues = "3")
   expect_equal(ex$COL1[ex$LABEL == "    Rash" & ex$ROWLABEL == "event"], "3")
   expect_equal(ex$COL1[ex$LABEL == "    Rash" & ex$ROWLABEL == "n (%)"], "2 ( 50.0)")
+
+  # several excluded values: MODERATE (2) keeps S01's second Anaemia event and
+  # SEVERE (3) keeps S03's second Rash event -> both terms have 3 events
+  ex2 <- call_ev(RankVarOrder = "ascending",
+                 ExcludeRankVarValues = c("2", "3"))
+  expect_equal(ex2$COL1[ex2$LABEL == "    Anaemia" & ex2$ROWLABEL == "event"], "3")
+  expect_equal(ex2$COL1[ex2$LABEL == "    Rash" & ex2$ROWLABEL == "event"], "3")
+  expect_equal(ex2$COL1[ex2$LABEL == "    Anaemia" & ex2$ROWLABEL == "n (%)"],
+               "2 ( 50.0)")
+  expect_equal(ex2$COL1[ex2$LABEL == "    Rash" & ex2$ROWLABEL == "n (%)"],
+               "2 ( 50.0)")
+
+  # excluding only one of the two values only affects its own term
+  only2 <- call_ev(RankVarOrder = "ascending", ExcludeRankVarValues = "2")
+  expect_equal(only2$COL1[only2$LABEL == "    Anaemia" & only2$ROWLABEL == "event"], "3")
+  expect_equal(only2$COL1[only2$LABEL == "    Rash" & only2$ROWLABEL == "event"], "2")
+
+  # comma / pipe separated strings carry several values as well
+  ex3 <- call_ev(RankVarOrder = "ascending", ExcludeRankVarValues = "2|3")
+  ex4 <- call_ev(RankVarOrder = "ascending", ExcludeRankVarValues = "2,3")
+  expect_identical(ex3, ex2)
+  expect_identical(ex4, ex2)
 })
 
 test_that("NodupVars drives how subjects are counted", {

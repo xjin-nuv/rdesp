@@ -54,7 +54,9 @@ grade: only the record with the highest value per subject and event is kept.}
 \item{RankVarOrder}{\code{"descending"} (default) or \code{"ascending"}.}
 
 \item{ExcludeRankVarValues}{\code{RankVar} values that are not used to remove
-duplicates.}
+duplicates. Several values may be given as a vector (e.g.
+\code{c("2", "3")}) or as one comma / pipe separated string (e.g.
+\code{"2|3"}).}
 
 \item{ColVars}{Variables used to stratify columns. When left blank a single
 total column is produced.}

@@ -83,6 +83,15 @@ desp_event_sort_ords <- function(data, sort_vars, hier, ev_ord, fmts) {
   srt_ord
 }
 
+# Parse ExcludeRankVarValues: a vector of RankVar values, or one string of
+# comma / pipe / whitespace separated values (SAS list style).  Blank input
+# means no excluded values.
+desp_exclude_values <- function(x) {
+  if (is.null(x) || !length(x)) return(character(0))
+  parts <- trimws(unlist(strsplit(as.character(x), "[[:space:],|]+")))
+  parts[nzchar(parts)]
+}
+
 # RankVar de-duplication: per (row block, column, subject, hierarchy path,
 # sort path) one record survives, the one with the highest (DESCENDING) or
 # lowest (ASCENDING) RankVar value.  Records whose RankVar value is listed in
@@ -96,8 +105,8 @@ desp_event_dedup <- function(base, data, subj, ev_ord, srt_ord, C,
   rv_name <- desp_resolve_vars(data, RankVar, "RankVar")[1L]
   rv <- data[[rv_name]]
   rv_key <- desp_as_key(rv)
-  excl <- ExcludeRankVarValues
-  is_excl <- if (is.null(excl)) is.na(rv) else !is.na(rv_key) & rv_key %in% as.character(excl)
+  excl <- desp_exclude_values(ExcludeRankVarValues)
+  is_excl <- if (!length(excl)) is.na(rv) else !is.na(rv_key) & rv_key %in% excl
   # non-numeric RankVar: order by first appearance of the value
   rank_val <- if (is.numeric(rv)) rv else match(rv_key, unique(rv_key))
   rank_val[is.na(rank_val)] <- -Inf
@@ -313,7 +322,8 @@ desp_event_order <- function(rows, Nmat, Emat, keys, col_slots, C, K, uncode_pos
 #'   kept.
 #' @param RankVarOrder `"descending"` (default) or `"ascending"`.
 #' @param ExcludeRankVarValues `RankVar` values that are not used to remove
-#'   duplicates.
+#'   duplicates. Several values may be given as a vector (e.g.
+#'   `c("2", "3")`) or as one comma / pipe separated string (e.g. `"2|3"`).
 #' @param IncTotalCol `"Y"`/`"N"`. Add a `Total` column.
 #' @param IncTotalRow Kept for compatibility with the SAS macro; the total row
 #'   of `event()` is driven by `IncAnyRow`.
