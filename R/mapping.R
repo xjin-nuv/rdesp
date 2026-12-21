@@ -7,7 +7,7 @@
 #   ColVars  j-th variable : (200 + j) * 1000 + level ORD
 #   VarLists               : VarOrder * 10000 + level ORD
 #   generated Missing level: base + 888;  generated Total level: base + 999
-#   summary Total column   : ORD 299999 (only when several ColVars)
+#   summary Total column   : ORD 299999 (several ColVars + IncMissCol = "Y")
 # GROUP_ORD is floor(LSTVAR_ORD / 10000) * 10000, i.e. one group per VarLists
 # entry for display breaks.
 #
@@ -112,6 +112,17 @@ desp_total_slot <- function(slots) {
   if (nrow(slots)) return(slots)
   data.frame(ORD = 1, DECODE = desp_opt("total_str"), VAR = "", LABEL = "",
              stringsAsFactors = FALSE)
+}
+
+# Summary Total column (ORD 299999) appended to the column slots when several
+# ColVars are used with IncMissCol = "Y".  Every record is counted once in
+# this column, i.e. it is the overall (across all ColVars levels) total.
+desp_summary_slot <- function(slots) {
+  s <- data.frame(ORD = 299999, DECODE = desp_opt("total_str"),
+                  VAR = "COL_TOTAL", LABEL = "COL_TOTAL",
+                  stringsAsFactors = FALSE)
+  out <- rbind(slots, s)
+  out[order(out$ORD), , drop = FALSE]
 }
 
 # ---- grid and role description --------------------------------------------
@@ -283,9 +294,10 @@ desp_lst_records <- function(data, role, miss, total) {
              ord = unlist(lapply(parts, `[[`, "ord"), use.names = FALSE))
 }
 
-# Record level expansion for the ColVars variables.  With more than one
-# ColVars variable a summary Total column (ORD 299999) is appended.
-desp_col_records <- function(data, role, miss, total) {
+# Record level expansion for the ColVars variables.  With `summary = TRUE`
+# (several ColVars and IncMissCol = "Y") every record is also emitted once
+# for the summary Total column (ORD 299999).
+desp_col_records <- function(data, role, miss, total, summary = FALSE) {
   n <- nrow(data)
   idx <- seq_len(n)
   if (!length(role$vars)) {
@@ -305,7 +317,7 @@ desp_col_records <- function(data, role, miss, total) {
     }
     list(i = i, ord = ord)
   })
-  if (length(role$vars) > 1L) {
+  if (summary) {
     parts[[length(parts) + 1L]] <- list(i = idx, ord = rep(299999, n))
   }
   data.frame(i = unlist(lapply(parts, `[[`, "i"), use.names = FALSE),

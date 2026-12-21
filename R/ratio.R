@@ -33,7 +33,9 @@
 #'   Formats are resolved against the StatFormat registry, see
 #'   [desp_set_formats()] and [desp_read_config()].
 #' @param IncMissCol `"Y"`/`"N"`. Add a `Missing` column. Only affects
-#'   `ColVars`.
+#'   `ColVars`. With several `ColVars` and `IncMissCol = "Y"` a summary
+#'   `Total` column (ORD 299999) is also appended which counts every record
+#'   once across all column variables.
 #' @param IncTotalCol `"Y"`/`"N"`. Add a `Total` column. Only affects
 #'   `ColVars`.
 #' @param IncMissRow `"Y"`/`"N"`. Add a `Missing` row. Only affects
@@ -59,7 +61,9 @@
 #' @return A data frame with the row stratification columns (`<VAR>_ORD`,
 #'   `<VAR>_DECODE`), `LSTVAR_ORD`, `LSTVAR_LABEL`, `LSTVAR_DECODE`,
 #'   `GROUP_ORD`, `ROW`, `ROWLABEL` and one `COL<j>` column per column group.
-#'   The attribute `column.info` describes the generated columns.
+#'   With several `ColVars` and `IncMissCol = "Y"` the last column is the
+#'   overall `Total` column (ORD 299999, `VAR = "COL_TOTAL"`). The attribute
+#'   `column.info` describes the generated columns.
 #'
 #' @examples
 #' adsl <- data.frame(
@@ -111,12 +115,16 @@ ratio <- function(InDs, OutDs = NULL, VarLists, VarOrder = NULL, VarLabels = NUL
   col_slots <- desp_total_slot(
     desp_slot_table(roles$col, flags$miss_col, flags$tot_col)
   )
+  # several ColVars + Missing column -> add the overall Total column
+  summary_col <- length(roles$col$vars) > 1L && flags$miss_col
+  if (summary_col) col_slots <- desp_summary_slot(col_slots)
   L <- nrow(lst_slots)
   C <- nrow(col_slots)
 
   # ---- 4. counts per (column, level, row block) --------------------------
   lst_rec <- desp_lst_records(data, roles$lst, flags$miss_row, flags$tot_row)
-  col_rec <- desp_col_records(data, roles$col, flags$miss_col, flags$tot_col)
+  col_rec <- desp_col_records(data, roles$col, flags$miss_col, flags$tot_col,
+                              summary = summary_col)
   n_arr <- desp_count_array(lst_rec, col_rec, rk, lst_slots, col_slots, R)
 
   # ---- 5. denominators and percentages -----------------------------------
@@ -131,7 +139,8 @@ ratio <- function(InDs, OutDs = NULL, VarLists, VarOrder = NULL, VarLabels = NUL
     flags = flags,
     grid = grid,
     R = R,
-    col_slots = col_slots
+    col_slots = col_slots,
+    summary = summary_col
   )
   pct_arr <- desp_pct_array(n_arr, den_mat, L, C)
 

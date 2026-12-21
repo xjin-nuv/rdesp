@@ -54,7 +54,9 @@ registry, see \code{\link{desp_set_formats}} and
 \code{\link{desp_read_config}}.}
 
 \item{IncMissCol}{\code{"Y"}/\code{"N"}. Add a \code{Missing} column. Only
-affects \code{ColVars}.}
+affects \code{ColVars}. With several \code{ColVars} and
+\code{IncMissCol = "Y"} a summary \code{Total} column (ORD 299999) is also
+appended which counts every record once across all column variables.}
 
 \item{IncTotalCol}{\code{"Y"}/\code{"N"}. Add a \code{Total} column. Only
 affects \code{ColVars}.}
@@ -93,7 +95,9 @@ datasets.}
 A data frame with the row stratification columns (\code{<VAR>_ORD},
 \code{<VAR>_DECODE}), \code{LSTVAR_ORD}, \code{LSTVAR_LABEL},
 \code{LSTVAR_DECODE}, \code{GROUP_ORD}, \code{ROW}, \code{ROWLABEL} and one
-\code{COL<j>} column per column group. The attribute \code{column.info}
+\code{COL<j>} column per column group. With several \code{ColVars} and
+\code{IncMissCol = "Y"} the last column is the overall \code{Total} column
+(ORD 299999, \code{VAR = "COL_TOTAL"}). The attribute \code{column.info}
 describes the generated columns (variable, ORD, label, denominator).
 }
 \description{

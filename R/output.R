@@ -37,7 +37,8 @@ desp_pct_array <- function(n_arr, den_mat, L, C) {
 # Denominators shared by ratio() and event().
 # Returns a C x R matrix aligned with the numerator columns: row ci holds the
 # denominator of column `col_slots` ci in every row block.
-desp_denominator <- function(DenDs, DenRowVars, DenColVars, VarFmts, flags, grid, R, col_slots) {
+desp_denominator <- function(DenDs, DenRowVars, DenColVars, VarFmts, flags, grid, R,
+                             col_slots, summary = FALSE) {
   # ---- 1. role of the denominator variables (no VarLists) ----------------
   den_role <- desp_roles(DenDs, DenRowVars, DenColVars, character(0), VarFmts, NULL, NULL)
   den_rk <- if (!length(den_role$row$vars)) {
@@ -62,15 +63,20 @@ desp_denominator <- function(DenDs, DenRowVars, DenColVars, VarFmts, flags, grid
   den_arr <- array(counts, dim = c(Cn, R))
 
   # ---- 3. align denominator columns with the numerator columns -----------
+  # The summary Total column (ORD 299999) has no counterpart in den_slots; its
+  # denominator is filled in step 4 from all denominator records.
+  is_tot <- summary & col_slots$ORD == 299999
   map <- match(col_slots$ORD, den_slots$ORD)
+  map[is_tot] <- NA
   if (Cn == 1L) {
     # A single denominator column (Total) serves every numerator column.
     map[] <- 1L
-  } else if (anyNA(map)) {
+  } else if (anyNA(map[!is_tot])) {
     if (nrow(den_slots) == nrow(col_slots)) {
       desp_warn("DenColVars and ColVars generate different column keys; ",
                 "denominators matched by position.")
       map <- seq_len(nrow(col_slots))
+      map[is_tot] <- NA
     } else {
       desp_warn("No denominator found for some columns; their percentage is missing.")
     }
@@ -78,6 +84,15 @@ desp_denominator <- function(DenDs, DenRowVars, DenColVars, VarFmts, flags, grid
   out <- matrix(NA_real_, nrow = nrow(col_slots), ncol = R)
   ok <- !is.na(map)
   if (any(ok)) out[ok, ] <- den_arr[map[ok], , drop = FALSE]
+
+  # ---- 4. summary Total column: all denominator records in the block ------
+  # The summary column (ORD 299999) counts every record once regardless of
+  # DenColVars, so its denominator is the total number of denominator records
+  # in each row block.
+  if (any(is_tot)) {
+    tot <- tabulate(den_rk[!is.na(den_rk)], nbins = R)
+    out[is_tot, ] <- matrix(tot, nrow = sum(is_tot), ncol = R, byrow = TRUE)
+  }
   out
 }
 

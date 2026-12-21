@@ -78,6 +78,10 @@ ratio(adsl,
 `RowStyle = "pct1"` splits into two rows (a `n` row and a `(%)` row); `"nobs"` outputs only counts —
 exactly the same effect as changing the StatStyle name in SAS.
 
+With several `ColVars` and `IncMissCol = "Y"`, an extra overall `Total` column (ORD 299999,
+`VAR = "COL_TOTAL"`) is appended after all column variables. Every record is counted once in that
+column and its denominator is all denominator records of the row block.
+
 ### means()
 
 ```r
@@ -176,8 +180,10 @@ record counts and row counts after deduplication.
    to count by subject use `event()` or deduplicate beforehand.
 3. **`event()`'s `IncTotalRow` has no effect.** In SAS, the total row from VarLists is dropped in the event
    flow and the "total" is handled by `IncAnyRow`; this is kept consistent and the parameter is retained.
-4. **With multiple `ColVars`, the total column (ORD 299999) is counted only once.** In the SAS source, each
-   column variable outputs that row again, inflating the total column by N times.
+4. **With multiple `ColVars` and `IncMissCol = "Y"`, the overall `Total` column (ORD 299999) is
+   counted once.** Every record is emitted into that column once (in the SAS source, each column
+   variable outputs that row again, inflating the total column by N times). The column is only
+   generated for this combination, consistent with the request that `IncMissCol = "Y"` enables it.
 5. **Template keywords are replaced in descending order of length**, so `STD` does not consume the start of
    `STERR` (in the SAS `uni1` style, `STERR` gets mangled).
 6. Percentage cells with a missing denominator: `ratio` drops `(%)` and keeps only the count (same as SAS),

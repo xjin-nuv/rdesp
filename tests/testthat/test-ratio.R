@@ -63,6 +63,83 @@ test_that("ratio() adds Missing and Total rows/columns when requested", {
   expect_equal(r$COL5[total], "8 (100.0)")
 })
 
+test_that("several ColVars with IncMissCol add a summary Total column", {
+  use_desp_fixture()
+  adsl <- desp_test_adsl()
+  r <- ratio(adsl, VarLists = "AGEGRP1N", ColVars = "TRT01PN SEXN",
+             VarFmts = desp_test_varfmts(),
+             IncMissCol = "Y", RowStyle = "pct")
+
+  expect_equal(ncol(r), 6L + 8L)
+  ci <- attr(r, "column.info")
+  expect_equal(ci$COL, paste0("COL", 1:8))
+  expect_equal(ci$VAR, c(rep("TRT01PN", 4), rep("SEXN", 3), "COL_TOTAL"))
+  expect_equal(ci$ORD, c(201001, 201002, 201003, 201888,
+                         202001, 202002, 202888, 299999))
+  expect_equal(ci$DECODE,
+               c("TRT 1", "TRT 2", "Placebo", "Missing",
+                 "Male", "Female", "Missing", "Total"))
+  expect_equal(ci$N, c(4, 0, 4, 0, 4, 4, 0, 8))
+
+  expect_equal(r$COL1, c("2 ( 50.0)", "2 ( 50.0)"))
+  expect_equal(r$COL5, c("2 ( 50.0)", "2 ( 50.0)"))
+  # the summary column counts every record once across all column variables
+  expect_equal(r$COL8, c("3 ( 37.5)", "5 ( 62.5)"))
+
+  # IncTotalCol can be combined; the summary column stays the last one
+  r2 <- ratio(adsl, VarLists = "AGEGRP1N", ColVars = "TRT01PN SEXN",
+              VarFmts = desp_test_varfmts(),
+              IncMissCol = "Y", IncTotalCol = "Y", RowStyle = "pct")
+  ci2 <- attr(r2, "column.info")
+  expect_equal(ncol(r2), 6L + 10L)
+  expect_equal(tail(ci2$ORD, 2), c(202999, 299999))
+  expect_equal(ci2$VAR[10], "COL_TOTAL")
+  expect_equal(r2$COL10, c("3 ( 37.5)", "5 ( 62.5)"))
+
+  # without IncMissCol = "Y" no summary column is generated
+  r3 <- ratio(adsl, VarLists = "AGEGRP1N", ColVars = "TRT01PN SEXN",
+              VarFmts = desp_test_varfmts(),
+              IncMissCol = "N", RowStyle = "pct")
+  expect_equal(ncol(r3), 6L + 5L)
+  expect_equal(attr(r3, "column.info")$VAR,
+               c(rep("TRT01PN", 3), rep("SEXN", 2)))
+})
+
+test_that("the summary Total column uses all denominator records", {
+  use_desp_fixture()
+  adsl <- desp_test_adsl()
+  den <- adsl[adsl$SAFFL == "Y", ]
+  r <- ratio(adsl, VarLists = "AGEGRP1N", ColVars = "TRT01PN SEXN",
+             VarFmts = desp_test_varfmts(), DenDs = den,
+             IncMissCol = "Y", RowStyle = "pct")
+
+  ci <- attr(r, "column.info")
+  expect_equal(ci$ORD[8], 299999)
+  expect_equal(ci$N[8], 6)
+  expect_equal(r$COL8, c("3 ( 50.0)", "5 ( 83.3)"))
+
+  # a single overall denominator (DenColVars = "") gives the same result
+  r2 <- ratio(adsl, VarLists = "AGEGRP1N", ColVars = "TRT01PN SEXN",
+              VarFmts = desp_test_varfmts(), DenDs = den, DenColVars = "",
+              IncMissCol = "Y", RowStyle = "pct")
+  expect_equal(attr(r2, "column.info")$N[8], 6)
+  expect_equal(r2$COL8, c("3 ( 50.0)", "5 ( 83.3)"))
+})
+
+test_that("empty input with several ColVars and IncMissCol keeps the layout", {
+  use_desp_fixture()
+  adsl <- desp_test_adsl()
+  empty <- adsl[adsl$TRT01PN == 99, , drop = FALSE]
+  r <- ratio(empty, VarLists = "AGEGRP1N", ColVars = "TRT01PN SEXN",
+             VarFmts = desp_test_varfmts(),
+             IncMissCol = "Y", RowStyle = "pct")
+
+  expect_equal(ncol(r), 6L + 8L)
+  expect_equal(attr(r, "column.info")$ORD[8], 299999)
+  expect_equal(attr(r, "column.info")$N[8], 0)
+  expect_true(all(as.matrix(r[, paste0("COL", 1:8)]) == "0"))
+})
+
 test_that("a multi-row RowStyle repeats the block for every level", {
   use_desp_fixture()
   adsl <- desp_test_adsl()
