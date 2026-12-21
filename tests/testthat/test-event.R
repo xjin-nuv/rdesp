@@ -48,6 +48,66 @@ test_that("IndentSpace controls the indentation of the child level", {
   expect_equal(r0$LABEL, c("Blood", "Anaemia", "Skin", "Rash"))
 })
 
+test_that("RankVar in RowVars de-duplicates across RowVars levels", {
+  use_desp_fixture()
+  # S01 has MILD and SEVERE Anaemia; RankVar = AESEV must keep only SEVERE
+  # even though AESEV is also the RowVars block variable.
+  adae <- data.frame(
+    USUBJID = c("S01", "S01", "S02", "S03"),
+    SOC = "Blood", PT = "Anaemia",
+    AESEV = c("1", "3", "1", "2"),
+    stringsAsFactors = FALSE
+  )
+  r <- event(adae, VarLists = "SOC PT", RankVar = "AESEV",
+             RowVars = "AESEV", VarFmts = "AESEV:AESEV",
+             RowStyle = "event", IncAnyRow = "N")
+
+  expect_equal(r$AESEV_DECODE,
+               rep(c("MILD", "MODERATE", "SEVERE"), each = 4))
+  # one subject / one event survives in every grade block
+  expect_equal(r$COL1[r$ROWLABEL == "event"], rep("1", 6))
+  # MILD grade block only has S02 (S01's MILD record was de-duplicated away)
+  blood_n <- r$COL1[r$LABEL == "Blood" & r$ROWLABEL == "n (%)"]
+  expect_equal(blood_n, c("1 ( 50.0)", "1 (100.0)", "1 (100.0)"))
+})
+
+test_that("RankVar de-duplication is per hierarchy level when RowVars has it", {
+  use_desp_fixture()
+  # S01 has Blood/Anaemia MILD and Blood/Rash SEVERE.  At SOC level (Blood)
+  # RankVar keeps S01's SEVERE record only; at PT level each preferred term
+  # keeps its own selected record (Anaemia MILD survives under Blood/Anaemia).
+  adae <- data.frame(
+    USUBJID = c("S01", "S01", "S02", "S02", "S03"),
+    SOC = c("Blood", "Blood", "Blood", "Skin", "Blood"),
+    PT = c("Anaemia", "Rash", "Anaemia", "Rash", "Anaemia"),
+    AESEV = c("1", "3", "1", "2", "2"),
+    stringsAsFactors = FALSE
+  )
+  r <- event(adae, VarLists = "SOC PT", RankVar = "AESEV",
+             RowVars = "AESEV", VarFmts = "AESEV:AESEV",
+             RowStyle = "event", IncAnyRow = "N")
+
+  # SOC blood: one subject per grade block (S02 MILD, S03 MODERATE, S01 SEVERE)
+  soc_mild <- r[r$LEVEL == 1 & r$LABEL == "Blood" &
+                  r$AESEV_DECODE == "MILD", ]
+  expect_equal(soc_mild$COL1, c("1 ( 50.0)", "1"))
+  soc_mod <- r[r$LEVEL == 1 & r$LABEL == "Blood" &
+                 r$AESEV_DECODE == "MODERATE", ]
+  expect_equal(soc_mod$COL1, c("1 ( 50.0)", "1"))
+  soc_sev <- r[r$LEVEL == 1 & r$LABEL == "Blood" &
+                 r$AESEV_DECODE == "SEVERE", ]
+  expect_equal(soc_sev$COL1, c("1 (100.0)", "1"))
+
+  # PT Anaemia still reports S01 together with S02 in the MILD block
+  pt_mild <- r[r$LEVEL == 2 & r$AESEV_DECODE == "MILD", ]
+  expect_equal(pt_mild$LABEL, c("    Anaemia", "    Anaemia"))
+  expect_equal(pt_mild$COL1, c("2 (100.0)", "2"))
+  # S01 is reported at SEVERE PT level as Rash
+  pt_sev <- r[r$LEVEL == 2 & r$AESEV_DECODE == "SEVERE", ]
+  expect_equal(pt_sev$LABEL, c("    Rash", "    Rash"))
+  expect_equal(pt_sev$COL1, c("1 (100.0)", "1"))
+})
+
 test_that("RankVar keeps the most severe record of each subject and event", {
   use_desp_fixture()
   adae <- desp_test_adae()

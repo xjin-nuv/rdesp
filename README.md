@@ -123,6 +123,10 @@ event(adae,
   their data values directly as levels and labels, while a mapping (when given) supplies the
   decode text and order. `ColVars` / `RowVars` are still required in `VarFmts`.
 - `NodupVars` determines how "subject count" counts unique values (defaults to `USUBJID`).
+- `RankVar` de-duplication is applied per hierarchy level (SOC then SOC+PT, etc.). When
+  `RankVar` is also one of `RowVars` (e.g. `RowVars = "Grade", RankVar = "Grade"`), it is
+  omitted from the de-duplication row key: records of a subject are de-duplicated across
+  grades and the selected record is reported only in its own grade block.
 - `SortLists` supports the keywords `FREQ` / `FREQO` / `FREQ1..9` / `EVENT..`, where `O` denotes the total column.
 - `IndentSpace`, `UncodePosition` (whether the "Not coded" row goes first or last), and
   `IncAnyRow` / `AnyRowTxt` map one-to-one to the SAS parameters of the same name.

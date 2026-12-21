@@ -49,7 +49,12 @@ refers to the total column.}
 \code{"USUBJID"}).}
 
 \item{RankVar}{Variable used to remove duplicate events, e.g. the toxicity
-grade: only the record with the highest value per subject and event is kept.}
+grade: only the record with the highest value per subject and event is kept.
+De-duplication is done per hierarchy level; when \code{RankVar} is also one of
+\code{RowVars} it is ignored in the de-duplication row key, so records across
+its levels are de-duplicated together and the surviving record is reported
+under its own \code{RowVars} block (e.g. \code{RowVars = "Grade"},
+\code{RankVar = "Grade"} keeps only the highest grade).}
 
 \item{RankVarOrder}{\code{"descending"} (default) or \code{"ascending"}.}
 

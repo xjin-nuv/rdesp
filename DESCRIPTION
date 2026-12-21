@@ -1,6 +1,6 @@
 Package: rdesp
 Title: Descriptive Statistics Tables for Clinical Study Reports
-Version: 1.0.8
+Version: 1.0.9
 Authors@R:
     person("Xin", "Jin", role = c("aut", "cre"), email = "xin.jin@nuvationbio.com")
 Description: An R re-implementation of the SAS 'desp' macro family used for
